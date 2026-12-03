@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 4 · RAG 100% local (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 1 — Module 4 : Construction d'un système RAG 100% Local
+
+> **Version JavaScript** de `notebooks/jour1/04_rag_local.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Comprendre **le pattern RAG** (Retrieval-Augmented Generation) et son intérêt.
+- Assembler **retrieval + LLM** dans une chaîne LCEL complète.
+- Faire **répondre notre assistant** à des questions support en s'appuyant sur la doc interne.
+
+---
+</script>
+
+<script type="text/markdown">
+## 4.1 — Le pattern RAG
+
+### Concept
+Un LLM "nu" répond à partir de ce qu'il a vu pendant son entraînement. Conséquences :
+- Il ne connaît **pas ta doc interne** (logique, elle n'est pas publique).
+- Il **hallucine** quand il ne sait pas (invente des procédures plausibles mais fausses).
+- Sa connaissance est **figée** à la date de son entraînement.
+
+Le RAG résout ces 3 problèmes en **injectant dans le prompt** les passages les plus pertinents de **ta** documentation, récupérés par recherche sémantique.
+
+```
+Question -> [Embedding] -> [Vector Store] -> Top-K docs -> [Prompt + docs + question] -> [LLM] -> Réponse
+```
+
+### Analogie
+Sans RAG, le LLM est comme **un consultant qui répond à une question sans regarder le dossier client**. Avec RAG, on lui colle le dossier sous le nez avant qu'il réponde. Même expert, infiniment plus pertinent.
+
+### Tips du formateur
+> **L'erreur 90% du temps** : penser que "le RAG ne marche pas" alors qu'en fait c'est la **recherche sémantique** qui ramène les mauvais docs. Le LLM ne fait que reformuler ce qu'on lui donne. **Si tu débugges un RAG, regarde TOUJOURS d'abord ce que `await retriever.invoke()` te renvoie.**
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+## 4.2 — Le Retriever : interface standard pour la recherche
+
+### Concept
+Un **Retriever** est l'abstraction LangChain qui prend une question et rend une liste de Documents. Tout vector store expose un `asRetriever()` (`as_retriever()` en Python). C'est le composant qu'on branche dans la chaîne.
+
+### Tips du formateur
+> Le `k` (`search_kwargs={"k": 3}` en Python, `asRetriever({ k: 3 })` en JS) est un paramètre **critique** : trop bas (k=1), tu rates du contexte ; trop haut (k=10), tu noies le LLM dans du bruit et tu satures sa fenêtre de contexte. **k=3 ou k=4** est un bon point de départ pour la plupart des cas.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : le doc `kb_logiciel.md` (profil Outlook) doit remonter en premier. Si non, c'est que la KB est trop fine ou que ton modèle d'embeddings ne capte pas bien le français — discute avec les apprenants des causes possibles.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : la réponse du LLM mentionne la **création d'un nouveau profil** dans le panneau de configuration — exactement ce qui est dans `kb_logiciel.md`. Le LLM ne l'a pas inventé, il l'a tiré du contexte. **C'est le RAG qui marche.**
+
+> **Tips formateur** : profite de cette cellule pour montrer en live ce qui se passe **sans RAG** — pose la même question au LLM nu (`(await llm.invoke("J'ai un message 'profil corrompu' sur Outlook...")).content`), et observe que la réponse est plus générique, voire fausse sur les détails (chemin du profil, nom exact du panneau).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : le LLM doit répondre quelque chose comme *"Je n'ai pas cette information dans la documentation interne fournie."* Si au contraire il invente une procédure, c'est qu'il **hallucine** — c'est le moment de discuter avec les apprenants des techniques pour réduire les hallucinations (prompt plus directif, modèle plus gros, validation automatique de la réponse).
+
+## Récapitulatif Module 4
+- RAG = recherche sémantique + injection du contexte dans le prompt.
+- `vectorstore.asRetriever()` = interface standard.
+- La chaîne LCEL : `RunnableSequence.from([{ context: retriever → format, question: passe-plat }, prompt, llm, parser])` — en Python : `{"context": retriever | format, "question": pass} | prompt | llm | parser`.
+- Toujours **debugger le retriever** avant de blâmer le LLM.
+
+**Module suivant** : on remplace nos 4 documents en dur par une **vraie ingestion automatique** de fichiers Markdown (et PDF).
+</script>
+
+</main>
+</body>
+</html>

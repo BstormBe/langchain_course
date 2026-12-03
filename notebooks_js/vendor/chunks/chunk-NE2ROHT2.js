@@ -1,0 +1,1 @@
+import{a}from"./chunk-OP4K5FT6.js";import{a as o}from"./chunk-GKC6DG4L.js";var _=a({chunkArray:o(()=>u,"chunkArray")}),u=o((c,e)=>c.reduce((r,n,p)=>{let t=Math.floor(p/e);return r[t]=(r[t]||[]).concat([n]),r},[]),"chunkArray");export{_ as a,u as b};

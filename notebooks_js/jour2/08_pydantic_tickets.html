@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 8 · Validation avec zod (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 2 — Module 8 : Pydantic & Validation des sorties
+
+> **Version JavaScript** de `notebooks/jour2/08_pydantic_tickets.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Pydantic étant une bibliothèque Python, on utilise ici son équivalent JavaScript : **zod**. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Comprendre **pourquoi valider** les sorties d'un LLM.
+- Utiliser **zod** (l'équivalent JS de Pydantic v2) pour définir un schéma strict de ticket.
+- Brancher `StructuredOutputParser` (le `PydanticOutputParser` de Python) ou `withStructuredOutput` pour des sorties **typées**.
+
+---
+</script>
+
+<script type="text/markdown">
+## 8.1 — Le piège du JSON "presque" valide
+
+### Concept
+Avec un parser JSON brut, tu obtiens un objet JavaScript quelconque. Mais :
+- Quelles **clés** sont obligatoires ?
+- Les valeurs ont-elles le bon **type** ? (string vs number)
+- Les **valeurs** appartiennent-elles à une liste fermée ? (ex: priorité ∈ {P1, P2, P3, P4})
+
+Sans validation, tu te retrouves un jour en prod avec `priorite: "très important"` et un crash dans ton API ticketing en aval.
+
+### Pydantic en Python, zod en JavaScript
+En Python, **Pydantic** définit un schéma de données typé. En JavaScript/TypeScript, le rôle est tenu par **zod** — c'est d'ailleurs le format de schéma natif de LangChain.js. La correspondance est presque mot pour mot :
+
+| Python (Pydantic) | JavaScript (zod) |
+|---|---|
+| `class Ticket(BaseModel)` | `const Ticket = z.object({ ... })` |
+| `titre: str = Field(..., description="...")` | `titre: z.string().describe("...")` |
+| `Field(max_length=80)` | `z.string().max(80)` |
+| `Literal["P1", "P2"]` | `z.enum(["P1", "P2"])` |
+| `int = Field(ge=1)` | `z.number().int().min(1)` |
+| `list[str] = Field(default_factory=list)` | `z.array(z.string()).default([])` |
+| `Ticket(...)` (valide à la construction) | `Ticket.parse({...})` |
+| `ValidationError` | `ZodError` |
+| `ticket.model_dump_json(indent=2)` | `JSON.stringify(ticket, null, 2)` |
+| `PydanticOutputParser(pydantic_object=Ticket)` | `StructuredOutputParser.fromZodSchema(Ticket)` |
+| `llm.with_structured_output(Ticket)` | `llm.withStructuredOutput(Ticket)` |
+
+Une différence de fond : Pydantic produit une **instance de classe** (`Ticket`), zod renvoie un **objet JavaScript simple** déjà validé. Le type TypeScript s'obtient avec `z.infer<typeof Ticket>`.
+
+Le `StructuredOutputParser` génère automatiquement les **format instructions** (un JSON Schema déduit du schéma zod) qui forcent le LLM à respecter le schéma, et **valide** la sortie après parsing.
+
+### Analogie
+Avant : tu acceptes les colis avec n'importe quelle étiquette. zod (comme Pydantic), c'est le **scanner à l'entrée du dépôt** qui rejette les colis non-conformes au format.
+
+### Tips du formateur
+> **Erreur classique** : définir un schéma trop **lâche** (`.optional()` partout, pas d'`enum`). Du coup ça passe... mais le LLM produit n'importe quoi. **Sois strict** : `z.enum(["P1", "P2", "P3", "P4"])` plutôt que `z.string()`.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : zod accepte le premier ticket. Avec `priorite: "HAUTE"`, tu obtiens une `ZodError` claire (l'équivalent de la `ValidationError` de Pydantic) qui indique le champ fautif et les valeurs attendues. **C'est exactement ce qu'on veut** : un crash explicite plutôt qu'une donnée incohérente qui se balade dans le système.
+
+> Variante sans exception : `Ticket.safeParse(obj)` renvoie `{ success, data, error }` — pratique pour décider soi-même quoi faire en cas d'échec.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+> **Note** : on affiche ici la **fin** des instructions (là où se trouve le JSON Schema du ticket) ; le début est un texte générique en anglais qui explique ce qu'est un JSON Schema (affiche `fi` en entier pour le voir). Les `{{ }}` doublés de l'exemple sont l'échappement des accolades pour les templates de prompt.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** :
+- `await chain.invoke()` retourne directement un **objet conforme au schéma** (pas une chaîne de texte).
+- Tu peux faire `ticket.priorite`, `ticket.impact_utilisateurs` — et en TypeScript, avec le type `z.infer<typeof Ticket>`, tu as l'**autocomplétion IDE** (là où Python te donne une instance de `Ticket`).
+- Si le LLM produit un JSON invalide ou avec une mauvaise valeur, le parser lève une `OutputParserException` qui contient le détail de l'erreur zod : claire et au bon endroit.
+
+> **Tips formateur** : avec gemma3:4b, **le prompt doit être très directif** sinon le modèle ajoute du texte avant/après le JSON et le parser plante. Astuce de production : `chain.withRetry({ stopAfterAttempt: 3 })` (3 tentatives avant abandon) ou `chain.withFallbacks([...])` — les équivalents JS des retries / `RunnableWithFallbacks` Python.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : pas de `format_instructions` à gérer manuellement, pas de `StructuredOutputParser` — `withStructuredOutput()` fait tout.
+
+> **Quand utiliser quoi ?**
+> - `withStructuredOutput` quand le modèle supporte la sortie structurée native (JSON Schema côté Ollama, ou tool calling) — **plus robuste**.
+> - `StructuredOutputParser` quand le modèle ne supporte rien de tout ça, ou pour debug pédagogique (tu vois exactement ce qui est injecté).
+
+## Récapitulatif Module 8
+- zod (Pydantic en Python) = schéma typé strict, validation automatique.
+- `z.enum([...])` (le `Literal[...]` de Python) pour fermer les valeurs autorisées.
+- `withStructuredOutput()` est l'API moderne et robuste.
+- On a maintenant un **ticket fiable**, prêt à être envoyé à un système de ticketing.
+
+**Module suivant** : on emballe tout ça dans une **interface** (Streamlit en Python ; ici, directement dans la page).
+</script>
+
+</main>
+</body>
+</html>

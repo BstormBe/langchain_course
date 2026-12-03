@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 02 · Extracteur d'informations en JSON (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 02 — Extracteur d'informations en JSON
+
+> **Version JavaScript** de `exercices/enonces/ex02_json_parser.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Rappel : `prompt.pipe(llm).pipe(parser)` remplace le `|` de Python, et chaque appel se fait avec `await` (y compris `.partial()`).
+
+**Module concerné :** Jour 1 — Module 2 (Prompts & Parsers)
+**Durée estimée :** 20 minutes
+
+## Contexte
+L'équipe support reçoit des emails de signalement d'incidents. Tu veux extraire automatiquement les informations clés pour pré-remplir le formulaire de ticket.
+
+## Consigne
+
+Construire une chaîne LCEL qui prend un email brut et extrait un JSON avec les clés suivantes :
+
+- `nom_demandeur` : le nom complet de la personne qui demande (`string` ou `null` si absent).
+- `service` : le service mentionné (`string` ou `null`).
+- `mots_cles` : liste des mots-clés techniques pertinents (`string[]`).
+- `sentiment` : `"calme"`, `"inquiet"`, `"frustre"` ou `"urgent"`.
+
+Utilise :
+- Un `ChatPromptTemplate` (`@langchain/core/prompts`) avec un system prompt clair.
+- Un `JsonOutputParser` (`@langchain/core/output_parsers`) (n'oublie pas `format_instructions`).
+
+> **Différence avec Python** : sans schéma, `parser.getFormatInstructions()` renvoie une chaîne **vide** en LangChain.js (en Python : « Return a JSON object. »). Si elle est vide, écris toi-même la consigne de format.
+
+## Données de test
+```js
+const email = `
+Bonjour,
+
+Je suis Marie Dupont, du service Comptabilité.
+
+Depuis ce matin, je n'arrive plus à ouvrir Excel — il plante systématiquement quand
+je clique sur le fichier "Bilan_Q1_2026.xlsx". J'ai redémarré mon poste, ça n'a rien
+changé. C'est vraiment problématique car je dois finaliser le reporting trimestriel
+pour vendredi !
+
+Pourriez-vous m'aider rapidement svp ?
+
+Marie
+`;
+```
+
+## Critères de réussite
+- La sortie est un **objet JavaScript** (pas une `string`).
+- Les 4 clés sont présentes.
+- Le sentiment détecté est cohérent (probablement `"frustre"` ou `"urgent"`).
+- Les mots-clés contiennent au moins `"Excel"` et le nom du fichier.
+
+## Bonus
+Teste sur un email où le `nom_demandeur` n'est pas mentionné — vérifie que ton parser gère bien le `null`.
+
+---
+
+*Solution disponible auprès du formateur.*
+*Ne la consulte qu'après avoir essayé !*
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

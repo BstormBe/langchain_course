@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 01 · Première chaîne LCEL (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 01 — Première chaîne LCEL
+
+> **Version JavaScript** de `exercices/enonces/ex01_premier_lcel.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Rappel : `prompt.pipe(llm).pipe(parser)` remplace le `|` de Python, et chaque appel se fait avec `await`.
+
+**Module concerné :** Jour 1 — Module 1 (LCEL)
+**Durée estimée :** 15 minutes
+
+## Contexte
+Tu fais partie de l'équipe support de niveau 1. Ton manager te demande de créer un mini-outil interne qui prend en entrée la **description libre** d'un problème utilisateur et le **reformule** dans un style professionnel et concis (max 2 phrases) qui pourra être utilisé comme titre de ticket.
+
+## Consigne
+
+Construire une chaîne LCEL composée de :
+
+1. Un `ChatPromptTemplate` (`@langchain/core/prompts`) qui :
+   - donne au LLM le rôle de "rédacteur de tickets support",
+   - lui demande de reformuler en max 2 phrases,
+   - prend une variable `{description}`.
+2. Le modèle `gemma3:4b` via `ChatOllama` (`@langchain/ollama`), avec l'URL `env.OLLAMA_HOST` (l'équivalent de `os.environ["OLLAMA_HOST"]`).
+3. Un `StringOutputParser` (`@langchain/core/output_parsers`, l'équivalent de `StrOutputParser`).
+
+Ensuite, tester la chaîne sur les 3 descriptions ci-dessous et afficher le résultat.
+
+## Données de test
+```js
+const descriptions = [
+  "Salut, alors mon ordi quand je l'allume ce matin il marche plus, l'écran reste noir, " +
+  "j'ai essayé d'éteindre et rallumer 3 fois rien n'y fait, je pense qu'il est mort.",
+  "Le wifi marche pas dans la salle de réunion 4, on est 5 et personne arrive à se connecter, " +
+  "j'ai redémarré mon laptop ça change rien.",
+  "Outlook me dit qu'il peut pas envoyer mes mails depuis ce matin, message d'erreur 0x800CCC0E, " +
+  "déjà arrivé y a 2 mois ça avait été un truc de DNS apparemment.",
+];
+```
+
+## Critères de réussite
+- La chaîne s'instancie sans erreur.
+- Pour chaque description, on obtient une reformulation **courte et professionnelle**.
+- Le code utilise bien le pipe LCEL (`.pipe()`).
+
+## Bonus (si tu termines vite)
+Ajoute le **streaming** sur la première description et observe la différence d'UX (`for await (const chunk of await chain.stream(...))` et `stdout.write(chunk)`).
+
+---
+
+*Solution disponible auprès du formateur.*
+*Ne la consulte qu'après avoir essayé !*
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 05 · Pipeline d'ingestion robuste (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 05 — Pipeline d'ingestion robuste
+
+> **Version JavaScript** de `exercices/enonces/ex05_ingestion_robuste.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Rappel : une page web ne peut pas lister un dossier (pas de `DirectoryLoader`) — on donne la **liste explicite** des fichiers et on les récupère avec `fetch`, comme au module 5. Et l'index est un `MemoryVectorStore` : il vit dans la page, il n'y a pas de dossier de persistance.
+
+**Module concerné :** Jour 1 — Module 5 (Ingestion PDF/MD)
+**Durée estimée :** 30 minutes
+
+## Contexte
+La DSI te demande d'industrialiser l'ingestion : tout fichier déposé dans `data/support_kb/` doit être indexé automatiquement, **sans doublon**, qu'il soit en PDF ou en Markdown.
+
+## Consigne
+
+1. Écrire une fonction `async function ingest(dataDir, vectorstore)` qui :
+   - Charge tous les `.md` de la liste `KB_FILES` (`fetch` + `new Document(...)` de `@langchain/core/documents`, le rôle de `UnstructuredMarkdownLoader`).
+   - Charge tous les `.pdf` de la liste `PDF_FILES` (avec `WebPDFLoader` de `@langchain/community/document_loaders/web/pdf`, l'équivalent de `PyPDFLoader` — la liste est vide dans la base de la formation).
+   - Combine les deux listes de Documents.
+   - Découpe avec `RecursiveCharacterTextSplitter` (`@langchain/textsplitters`, `chunkSize: 800`, `chunkOverlap: 100`).
+   - Indexe dans un `MemoryVectorStore` (`@langchain/classic/vectorstores/memory`, embeddings `HuggingFaceTransformersEmbeddings` avec `Xenova/all-MiniLM-L6-v2`) avec un **id stable** par chunk : un hash du contenu, calculé avec `crypto.subtle.digest("SHA-256", ...)` (le navigateur n'offre pas MD5) et passé dans le Document (`new Document({ pageContent, metadata, id })`).
+   - Affiche un récap : `X docs / Y chunks indexés`.
+2. Créer l'index (`new MemoryVectorStore(embeddings)`, l'équivalent de `chroma_db_exo5`) et lancer la fonction sur `DATA_DIR`.
+3. Re-lancer la fonction **une 2e fois** sur les mêmes données et le **même** index — le compteur (`vectorstore.memoryVectors.length`) ne doit **PAS** doubler grâce aux IDs stables.
+
+## Pourquoi les IDs stables ?
+Sans ID, chaque exécution rajoute des doublons. Avec un ID basé sur le **hash du contenu**, on sait reconnaître un chunk déjà indexé et ne pas le réinsérer — c'est le pattern d'ingestion incrémentale en production.
+
+> **Attention, piège JS** : le `MemoryVectorStore` garde l'`id` des Documents, mais `addDocuments` ne vérifie **rien** — il ajoute à la suite, même si l'ID existe déjà. À toi de regarder les IDs déjà présents (`vectorstore.memoryVectors`, chaque entrée a un champ `id`) avant d'insérer.
+
+## Données de test
+```js
+const DATA_DIR = "../../data"; // chemin relatif à cette page (notebooks_js/exercices/)
+const KB_FILES = [
+  "support_kb/kb_compte.md",
+  "support_kb/kb_logiciel.md",
+  "support_kb/kb_materiel.md",
+  "support_kb/kb_reseau.md",
+];
+const PDF_FILES = []; // aucun PDF dans la base de la formation
+```
+
+## Critères de réussite
+- 1ère exécution : N chunks indexés.
+- 2e exécution : toujours N chunks (pas de doublon).
+- Si tu modifies un fichier .md (ex: corriger une faute), seuls les chunks affectés ont un nouveau hash.
+
+## Bonus
+Compare la qualité des résultats sur la requête `"VPN GlobalProtect échec"` avec **chunkSize: 300** vs **chunkSize: 1500** (`similaritySearch(requête, 2)`). Quel est le compromis ?
+
+---
+
+*Solution disponible auprès du formateur.*
+*Ne la consulte qu'après avoir essayé !*
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

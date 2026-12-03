@@ -1,0 +1,7 @@
+.env
+__pycache__/
+.ipynb_checkpoints/
+data/chroma_db*/
+_executions/
+data/rapport/
+data/eval_*.json

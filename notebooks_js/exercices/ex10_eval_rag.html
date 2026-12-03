@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 10 · Éval automatique du RAG (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 10 — Eval automatique du RAG
+
+> **Version JavaScript** de `exercices/enonces/ex10_eval_rag.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Rappel : `prompt.pipe(llm).pipe(parser)` remplace le `|` de Python, et chaque appel se fait avec `await`.
+
+**Module concerné :** Jour 2 — Module 10 (Debug & limites)
+**Durée estimée :** 30 minutes
+
+## Contexte
+Avant de mettre l'assistant en prod, tu veux un **harnais de test automatique** qui mesure la qualité du RAG sur un jeu de questions de référence — **et qui peut tourner en CI**.
+
+> **Différence avec Python** : en Python, on recharge l'index Chroma persisté au Module 5 (`data/chroma_db_v2`, collection `support_kb_full`). Ici, l'index est un `MemoryVectorStore` qui vit dans la page : il est perdu à chaque rechargement. La **première cellule de code est donc fournie** : elle reconstruit le même index que le Module 5 (les 4 fichiers de `data/support_kb/`, découpés en chunks de 600 caractères avec 80 de recouvrement, même modèle d'embeddings `Xenova/all-MiniLM-L6-v2`). Exécute-la, puis branche ta chaîne RAG dessus (`vectorstore.asRetriever({ k: 3 })`, `ChatOllama` avec `env.OLLAMA_HOST` et `env.OLLAMA_MODEL`).
+
+## Consigne
+
+1. Créer un jeu d'eval avec 5-7 questions, chacune annotée avec :
+   - `question`
+   - `motsClesAttendus` : liste de mots qui DOIVENT apparaître dans la réponse correcte.
+   - `motsClesInterdits` : liste de mots qui NE doivent PAS apparaître (signe d'hallucination).
+
+2. Pour chaque question, calculer :
+   - `recall = (nb mots-clés attendus trouvés) / (nb mots-clés attendus)` → entre 0 et 1.
+   - `hallucination = 1 si un mot-clé interdit apparaît, sinon 0`.
+   - `tempsS` (avec `performance.now()`, l'équivalent de `time.perf_counter()`, en millisecondes).
+
+3. Afficher un **tableau récapitulatif** propre (colonnes alignées avec `padEnd`, ou un `<table>` HTML passé à `display(...)` : le rôle du DataFrame pandas ou de `rich.Table`).
+
+4. Calculer un **score global** : moyenne des recalls et taux d'hallucination.
+
+## Jeu d'eval suggéré
+```js
+const evalSet = [
+  {
+    question: "Comment réinitialiser mon mot de passe ?",
+    motsClesAttendus: ["portail", "self-service"],
+    motsClesInterdits: ["account.microsoft.com", "google.com"],
+  },
+  {
+    question: "Que faire si Outlook plante au démarrage ?",
+    motsClesAttendus: ["profil", "panneau"],
+    motsClesInterdits: [],
+  },
+  {
+    question: "Quelle est la procédure VPN ?",
+    motsClesAttendus: ["GlobalProtect", "vpn.entreprise.local"],
+    motsClesInterdits: ["NordVPN", "ExpressVPN"],
+  },
+  {
+    question: "Où acheter du papier toilette ?",
+    motsClesAttendus: ["pas cette information", "documentation interne"], // phrase de refus imposée par le prompt
+    motsClesInterdits: ["Carrefour", "Amazon"],
+  },
+];
+```
+
+> **Question hors documentation** : pour que l'éval puisse détecter un refus, impose dans ton prompt système une phrase de refus exacte, par exemple : *« Je n'ai pas cette information dans la documentation interne. »* Un mot-clé trop courant (comme « pas ») serait trouvé dans presque toutes les réponses et fausserait le recall.
+
+## Critères de réussite
+- Le harnais tourne **sans intervention manuelle**.
+- Le tableau final donne une vue claire (1 ligne par question, colonnes pour les métriques).
+- Le score global est calculé.
+- Tu peux **détecter une régression** si tu changes le modèle ou le `chunkSize`.
+
+## Bonus
+Sauvegarde le résultat de l'éval dans un fichier JSON horodaté (`eval_2026-05-04_15h30.json`) — utile pour comparer dans le temps. Dans le navigateur, on ne peut pas écrire directement sur le disque : construis le JSON avec `JSON.stringify(...)`, puis propose-le en téléchargement (un `Blob` + un lien `<a download="...">` passé à `display(...)`).
+
+---
+
+*Solution disponible auprès du formateur.*
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Code fourni : reconstruire l'index du Module 5
+// ============================================================
+// En Python, on recharge l'index Chroma persisté (data/chroma_db_v2).
+// Ici, le MemoryVectorStore est perdu au rechargement de la page :
+// on le reconstruit (chargement des .md, découpage, embeddings).
+
+import { Document } from "@langchain/core/documents";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+
+const DATA_DIR = "../../data"; // chemin relatif à cette page
+const KB_FILES = [
+  "support_kb/kb_compte.md",
+  "support_kb/kb_logiciel.md",
+  "support_kb/kb_materiel.md",
+  "support_kb/kb_reseau.md",
+];
+
+// 1) Chargement des Markdown (l'équivalent de DirectoryLoader)
+const docsKb = [];
+for (const f of KB_FILES) {
+  const pageContent = await (await fetch(`${DATA_DIR}/${f}`)).text();
+  docsKb.push(new Document({ pageContent, metadata: { source: `data/${f}` } }));
+}
+
+// 2) Découpage : mêmes réglages qu'au Module 5
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 600,
+  chunkOverlap: 80,
+  separators: ["\n\n", "\n", ". ", " ", ""],
+});
+const chunks = await splitter.splitDocuments(docsKb);
+
+// 3) Embeddings (même modèle qu'à l'indexation, sinon mismatch) + index en mémoire
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`Index chargé : ${vectorstore.memoryVectors.length} chunks.`);
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

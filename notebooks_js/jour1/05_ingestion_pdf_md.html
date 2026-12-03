@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 5 · Ingestion PDF & Markdown (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 1 — Module 5 : Ingestion automatique PDF & Markdown
+
+> **Version JavaScript** de `notebooks/jour1/05_ingestion_pdf_md.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Charger automatiquement **les fichiers de notre base de connaissances** (Markdown, et PDF en option).
+- Comprendre le **chunking** (découpage des documents) et son impact sur la qualité du RAG.
+- Construire le **vrai pipeline d'ingestion** de notre assistant : data/ → vectorstore.
+
+---
+</script>
+
+<script type="text/markdown">
+## 5.1 — Loaders : depuis le fichier vers Document
+
+### Concept
+Un **Loader** lit un fichier (PDF, MD, HTML, DOCX...) et produit une liste de `Document` avec :
+- `pageContent` (`page_content` en Python) : le texte extrait,
+- `metadata` : la source, la page, etc.
+
+LangChain a des dizaines de loaders prêts à l'emploi. En Python, le notebook utilise :
+- `PyPDFLoader` pour les PDF,
+- `UnstructuredMarkdownLoader` pour les Markdown,
+- `DirectoryLoader` pour parcourir un dossier entier.
+
+> **Dans le navigateur, c'est différent** : une page web **n'a pas accès au système de fichiers**. Elle ne peut ni lister un dossier (`DirectoryLoader`, `rglob`), ni ouvrir un chemin disque. Elle peut en revanche :
+> - **télécharger** des fichiers servis par le serveur web avec `fetch(...)` — on donne donc la **liste explicite** des fichiers de la KB et on fabrique nous-mêmes les `Document` (c'est tout ce que fait un loader Markdown) ;
+> - lire un fichier que **l'utilisateur choisit** via un `<input type="file">` — c'est ce qu'on fera pour le PDF, avec `WebPDFLoader` (l'équivalent navigateur de `PyPDFLoader`).
+>
+> Côté serveur (Node.js), LangChain.js propose bien `DirectoryLoader`, `TextLoader` et `PDFLoader`, avec la même logique qu'en Python.
+
+### Tips du formateur
+> **Erreur classique** : oublier que la qualité de l'extraction PDF dépend ÉNORMÉMENT du PDF. Un PDF "natif" (généré depuis Word) extrait nickel. Un PDF "scanné" (image) sort du texte poubelle — il faut alors une étape OCR (Tesseract). **Vérifie toujours `console.log(docs[0].pageContent.slice(0, 500))` après chargement.**
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : tu dois voir les 4 fichiers `.md` de `data/support_kb/` avec leur taille. Si un fichier est `INTROUVABLE`, vérifie que tu as bien le contenu généré dans `formateurWorkspace/data/` et que la page est servie depuis la racine de `FormateurWorkspace`.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+### Option : charger un PDF avec `WebPDFLoader`
+
+Le dossier `data/` de la formation ne contient pas de PDF. Si tu en as un sous la main (une procédure interne, une notice…), la cellule suivante affiche un bouton **Choisir un fichier** : le PDF est lu **dans le navigateur** par `WebPDFLoader` (qui s'appuie sur pdf.js, la librairie PDF de Firefox) et produit **un `Document` par page**, avec `metadata.loc.pageNumber`.
+
+La cellule se contente de **préparer le bouton** : elle se termine tout de suite. Une fois le PDF choisi, ses pages sont ajoutées à `docsPdf` ; **ré-exécute ensuite les cellules de chunking et d'indexation** pour l'intégrer au RAG.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+## 5.2 — Le chunking : pourquoi découper
+
+### Concept
+Un document brut (5000 mots) est **trop gros** pour être stocké tel quel comme vecteur — pour deux raisons :
+1. Un seul vecteur ne peut pas représenter finement plusieurs sujets différents (un FAQ avec 30 questions deviendrait illisible).
+2. Le LLM a une fenêtre de contexte limitée (gemma3 = 8K tokens) — on ne peut pas lui injecter 50 pages.
+
+On **découpe** chaque document en chunks de 500-1500 caractères, chacun devenant un vecteur indépendant. Le retriever rendra les **chunks** les plus pertinents, pas les documents entiers.
+
+### Le paramètre clé : chunkOverlap
+Si tu coupes brutalement au milieu d'une phrase, tu perds du sens. L'overlap (`chunk_overlap` en Python, `chunkOverlap` en JS) fait que **chaque chunk reprend les N derniers caractères du précédent**. Ça lisse les coupures.
+
+### Tips du formateur
+> **Tuning du chunking** :
+> - Documents techniques courts (FAQ) : `chunkSize: 500, chunkOverlap: 50`
+> - Documents longs structurés (manuel produit) : `chunkSize: 1000, chunkOverlap: 150`
+> - Code source : `chunkSize: 2000, chunkOverlap: 200`, et un splitter spécifique au langage (`RecursiveCharacterTextSplitter.fromLanguage("js", ...)`).
+>
+> Et surtout : **expérimente**. Ce qui marche pour ton corpus est rarement la valeur par défaut.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : le nombre de chunks dépasse celui des documents. Chaque doc est découpé en plusieurs morceaux selon sa taille. Remarque aussi `metadata.loc.lines` ajouté par le splitter JS : les lignes d'origine du chunk dans le fichier — pratique pour citer ses sources.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : les réponses doivent citer les procédures concrètes de tes Markdown (URL du portail self-service, étapes pour relancer le spooler, etc.). Si une réponse est vague, regarde **les chunks remontés par le retriever** (`await retriever.invoke(q)`) pour voir si le bon morceau a bien été trouvé.
+
+## Récapitulatif Module 5 (et Jour 1)
+- En Python : `DirectoryLoader` + `UnstructuredMarkdownLoader` / `PyPDFLoader` chargent les fichiers. Dans le navigateur : `fetch` + `new Document(...)` pour les fichiers servis, `WebPDFLoader` pour un PDF choisi par l'utilisateur.
+- Le **chunking** est crucial : taille adaptée au corpus, overlap pour préserver le sens.
+- Pipeline complet : `loader → splitter → embeddings → vectorstore → retriever → RAG chain`.
+- Notre assistant **répond maintenant à partir de la vraie KB** — fil rouge bien lancé.
+
+## Bilan Jour 1
+- ✅ Module 1 : LCEL et premier `prompt.pipe(llm).pipe(parser)`.
+- ✅ Module 2 : PromptTemplates, JsonOutputParser, classifieur de tickets.
+- ✅ Module 3 : embeddings HuggingFace + base vectorielle.
+- ✅ Module 4 : chaîne RAG complète en LCEL pur.
+- ✅ Module 5 : ingestion automatique PDF/Markdown.
+
+**À demain pour le Jour 2** — agents, tools, validation de schéma (Pydantic en Python, Zod en JS), interface utilisateur.
+</script>
+
+</main>
+</body>
+</html>

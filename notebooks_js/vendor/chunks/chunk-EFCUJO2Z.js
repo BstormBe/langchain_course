@@ -1,0 +1,1 @@
+import{a}from"./chunk-GKC6DG4L.js";var n=class{static{a(this,"Document")}pageContent;metadata;id;constructor(t){this.pageContent=t.pageContent!==void 0?t.pageContent.toString():"",this.metadata=t.metadata??{},this.id=t.id}};export{n as a};

@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 1.5 · Maîtriser LCEL (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# JOUR 1 — Module 1.5 : Maîtriser LCEL (LangChain Expression Language)
+
+> **Version JavaScript** de `notebooks/jour1/01_5_lcel.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+> **Durée estimée :** 1h30 | **Format :** 30% théorie / 70% pratique
+>
+> **Objectif pédagogique :** Avant de plonger dans Ollama (Module 2), comprendre la *grammaire* qui sera utilisée pendant les deux jours. À la fin de ce module, vous saurez lire et écrire n'importe quelle chaîne LangChain moderne.
+
+---
+
+## Pourquoi un module dédié à LCEL ?
+
+Depuis LangChain 0.1 (janvier 2024), **tout** s'écrit en LCEL. Les anciennes classes `LLMChain`, `SequentialChain`, `RetrievalQA` sont en *deprecation* (en JavaScript aussi : elles ont été déplacées dans le paquet `@langchain/classic`). Si vous lisez un tutoriel qui les utilise, **fermez l'onglet** : il est obsolète.
+
+LCEL n'est pas une option — c'est **la** façon de composer des LLMs aujourd'hui.
+</script>
+
+<script type="text/markdown">
+## [Cellule Markdown 1] — Théorie & Concept : Qu'est-ce que LCEL ?
+
+### Explication conceptuelle
+
+**LCEL = LangChain Expression Language**. C'est une **DSL** (Domain Specific Language) qui permet de composer des briques d'IA en **pipeline**, exactement comme en shell Unix. En Python on l'écrit avec l'opérateur `|` ; JavaScript n'ayant pas de surcharge d'opérateur, on utilise la méthode **`.pipe()`**.
+
+```bash
+# Shell Unix - vous connaissez ce pattern depuis 40 ans
+cat fichier.txt | grep "error" | wc -l
+```
+
+```javascript
+// LCEL - même philosophie
+const chaine = prompt.pipe(llm).pipe(parser);
+// équivalent Python : chaine = prompt | llm | parser
+```
+
+### Analogie : la chaîne de production automobile
+
+Imaginez une usine Toyota :
+- **Chaque poste de travail** est un `Runnable` (un composant LCEL)
+- **Le tapis roulant** est `.pipe()` (le `|` de Python)
+- **La voiture en construction** est la donnée qui transite
+- **La sortie du poste N** devient l'entrée du poste N+1
+
+Avantages immédiats :
+1. **Lisibilité** : on voit le flux de gauche à droite
+2. **Modularité** : on remplace un poste sans casser les autres
+3. **Streaming, batch** : gratuits, sans réécrire le code (et en JS tout est déjà asynchrone)
+
+### 💡 Le "Tips" du Formateur
+
+> **Erreur classique #1 :** Mélanger l'ancien et le nouveau. Si vous voyez `new LLMChain({ llm, prompt })`, c'est l'ancien monde. Si vous voyez `prompt.pipe(llm)`, c'est LCEL. **Ne mélangez jamais les deux dans le même projet** — vous allez vous battre avec des incompatibilités d'interface pendant des heures.
+
+> **Erreur classique #2 :** Appeler `.run()` ou `.call()` au lieu de `.invoke()`. C'était l'ancienne API. Avec LCEL, **toujours `await ….invoke()`**.
+</script>
+
+<script type="text/markdown">
+## [Cellule Code 1] — Pratique : Premier Hello World LCEL
+
+On vérifie d'abord les versions disponibles (rien à installer : LangChain.js est déjà empaqueté dans `notebooks_js/vendor/`).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+### 👀 À observer lors de l'exécution
+
+1. **Le résultat est une `string` propre**, pas un objet complexe — c'est grâce au `StringOutputParser`.
+2. **Le premier appel est lent** (5-15s) : Ollama charge le modèle en RAM. Les appels suivants sont rapides.
+3. **Sans `temperature: 0`**, le résultat varierait à chaque exécution.
+
+**Question pédagogique :** Que se passerait-il si on retirait `parser` de la chaîne ? Testez-le (`prompt.pipe(llm)`) ! Vous obtiendrez un objet `AIMessage` au lieu d'une string.
+</script>
+
+<script type="text/markdown">
+## [Cellule Markdown 2] — Théorie & Concept : Le Runnable, brique universelle
+
+### Explication conceptuelle
+
+Tout composant LCEL est un **`Runnable`**. C'est une *interface* (au sens orienté objet) qui garantit que **chaque brique expose les mêmes méthodes**. En JavaScript, elles sont **toutes asynchrones** : elles renvoient une `Promise` (ou un itérable asynchrone), d'où le `await`.
+
+| Méthode | Usage | Cas typique |
+|---|---|---|
+| `await .invoke(input)` | Une entrée → une sortie | Test, scripts, API web |
+| `await .stream(input)` | Sortie en flux (token par token), parcourue avec `for await` | UX chatbot, websockets |
+| `await .batch([in1, in2, ...])` | N entrées en parallèle | Traitement de masse |
+
+> **Python → JavaScript** : en Python, `invoke`/`stream` sont synchrones et il existe des variantes `ainvoke`/`astream` pour l'asynchrone (FastAPI, Streamlit). En JS ces variantes **n'existent pas** : `invoke` et `stream` sont *déjà* asynchrones.
+
+### Analogie : le standard USB
+
+Un Runnable, c'est comme un **périphérique USB** : peu importe le fabricant (clavier, disque dur, micro), tous se branchent sur **le même port**. C'est ce qui rend `prompt.pipe(llm).pipe(parser)` possible : tous les trois implémentent l'interface `Runnable`.
+
+### 💡 Le "Tips" du Formateur
+
+> **Réflexe à acquérir :** Avant de débugger une chaîne complexe, inspectez **toujours** ce qu'elle attend en entrée et ce qu'elle rend en sortie. En Python : `.input_schema.model_json_schema()`. En JS il n'y a pas d'équivalent direct (pas de Pydantic) : on regarde `inputVariables` du prompt en tête de chaîne et le type de la dernière brique. **80% des bugs LCEL viennent d'un mismatch d'entrée/sortie.**
+</script>
+
+<script type="text/markdown">
+## [Cellule Code 2] — Pratique : Inspecter et exploiter l'interface Runnable
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+### 👀 À observer
+
+- **Aucune ligne de code ne change** entre `.invoke()`, `.stream()` et `.batch()`. C'est **la** force de LCEL : 1 chaîne, N modes d'exécution.
+- **Le batch n'est PAS plus rapide en local** avec un seul GPU/CPU (Ollama traite les requêtes en série). Le gain apparaît avec des APIs cloud parallélisables. **Bon à savoir pour la production.**
+</script>
+
+<script type="text/markdown">
+## [Cellule Markdown 3] — Théorie & Concept : RunnablePassthrough et RunnableParallel
+
+### Explication conceptuelle
+
+Une chaîne purement linéaire (`A.pipe(B).pipe(C)`) est rarement suffisante en pratique. On a souvent besoin de :
+
+1. **Conserver l'entrée originale** pendant qu'on l'enrichit → `RunnablePassthrough`
+2. **Exécuter plusieurs branches en parallèle** sur la même entrée → `RunnableParallel` (souvent écrit comme un simple objet `{}`)
+
+### Analogie : le carrefour à péage
+
+Imaginez un carrefour avec **plusieurs voies parallèles** :
+- Voie 1 : passe la voiture telle quelle (`RunnablePassthrough`)
+- Voie 2 : la passe au lave-auto (un autre Runnable)
+- Voie 3 : la passe au plein d'essence
+
+**Toutes les voies reçoivent la même voiture en entrée**, et **leurs résultats sont fusionnés à la sortie** dans un objet.
+
+### Pourquoi c'est crucial ?
+
+Le pattern RAG (Module 4) **EST** ce schéma :
+```
+question utilisateur → { context = recherche(question), question = question_originale } → prompt → llm → parser
+```
+
+Si vous maîtrisez ce pattern aujourd'hui, le Module 4 sera une formalité.
+
+### 💡 Le "Tips" du Formateur
+
+> **Sucre syntaxique à connaître :** `RunnableParallel.from({ a: runA, b: runB })` peut s'écrire simplement `{ a: runA, b: runB }` quand il est placé dans une chaîne : en argument de `.pipe({ ... })`, ou en tête de `RunnableSequence.from([{ ... }, ...])` (un objet JS n'a pas de méthode `.pipe()`, donc une chaîne qui *commence* par un dict s'écrit avec `RunnableSequence.from`). Les deux sont équivalents. Lisez-le **toujours** comme un `RunnableParallel` mental — ça évite de confondre avec un objet JS normal.
+</script>
+
+<script type="text/markdown">
+## [Cellule Code 3] — Pratique : Routes parallèles (préparation directe au RAG)
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+### 👀 À observer
+
+- **L'entrée est une simple string**, mais la **sortie est un objet avec 2 clés**. C'est cet objet qui sera consommé par le prompt RAG (cellule suivante).
+- `new RunnablePassthrough()` n'a l'air de rien, mais c'est **la pièce manquante** qui permet de réutiliser l'entrée originale en aval. Sans lui, on perd la question initiale dès qu'on appelle le retriever.
+</script>
+
+<script type="text/markdown">
+## [Cellule Markdown 4] — Théorie & Concept : Composer un mini-RAG complet en LCEL
+
+On assemble maintenant tout ce qu'on a vu pour produire le **squelette du fil rouge** : un assistant support technique qui répond en s'appuyant sur des documents.
+
+### Architecture LCEL du RAG
+
+```
+question (string)
+    │
+    ▼
+┌──────────────────────────────────┐
+│ RunnableParallel                 │
+│  ├─ context  = retriever(question)│
+│  └─ question = passthrough        │
+└──────────────────────────────────┘
+    │  → { context: ..., question: ... }
+    ▼
+┌──────────────────────────────────┐
+│ ChatPromptTemplate                │  → injecte context + question dans le moule
+└──────────────────────────────────┘
+    │  → liste de messages
+    ▼
+┌──────────────────────────────────┐
+│ ChatOllama (LLM local)            │
+└──────────────────────────────────┘
+    │  → AIMessage
+    ▼
+┌──────────────────────────────────┐
+│ StringOutputParser                │
+└──────────────────────────────────┘
+    │
+    ▼
+réponse finale (string)
+```
+
+### 💡 Le "Tips" du Formateur
+
+> **Le "prompt-grounding" est non-négociable** en environnement entreprise. Toujours instruire le LLM de **refuser de répondre si le contexte est vide ou non pertinent**. Sinon, votre assistant inventera des procédures de redémarrage qui n'existent pas — et c'est comme ça qu'on plante un serveur de prod un vendredi soir.
+</script>
+
+<script type="text/markdown">
+## [Cellule Code 4] — Pratique : Le mini-RAG fil rouge
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+### 👀 À observer ABSOLUMENT
+
+1. **Sur la question "laptop"**, le LLM doit **refuser** et renvoyer la phrase prévue. Si ce n'est pas le cas, votre prompt n'est pas assez strict — c'est un cas concret du Module 6 (Few-shot, prompt engineering).
+2. **La même chaîne `chaineRag`** peut être appelée en `.invoke()`, `.stream()`, `.batch()`. Tout l'écosystème vient gratuitement.
+3. **Cette structure est exactement** celle qu'on enrichira au Module 4 — on remplacera juste `fakeRetriever` par un vrai retriever.
+</script>
+
+<script type="text/markdown">
+## [Cellule Markdown 5] — Théorie & Concept : RunnableLambda pour la logique métier
+
+### Explication conceptuelle
+
+`RunnableLambda` est l'**adaptateur universel** : `RunnableLambda.from(fn)` transforme **n'importe quelle fonction JavaScript** (synchrone ou `async`) en `Runnable` insérable dans une chaîne.
+
+C'est votre porte d'entrée pour :
+- **Pré-traitement** : nettoyer/normaliser l'entrée utilisateur
+- **Post-traitement** : ajouter une signature, logguer, formater
+- **Logique métier** : ajouter une vérification droits, masquer des données sensibles, etc.
+
+### Analogie : la prise CE/UK/US
+
+`RunnableLambda` est l'**adaptateur de prise** que vous emportez en voyage : il branche votre appareil (= votre fonction JS custom) sur n'importe quelle prise (= n'importe quel point de la chaîne LCEL).
+
+### 💡 Le "Tips" du Formateur
+
+> **Anti-pattern à éviter :** mettre TOUTE la logique dans des RunnableLambda imbriqués. Si une étape devient complexe (>20 lignes), créez une **vraie fonction nommée** et passez-la à `RunnableLambda.from`. Vous gagnerez en testabilité et en lisibilité de stack-trace.
+
+> **Astuce production :** Toute fonction passée à `RunnableLambda` doit être **idempotente** et **rapide** (<100ms). Sinon, vous bloquez le streaming et le batch.
+</script>
+
+<script type="text/markdown">
+## [Cellule Code 5] — Pratique : Pré et post-traitement avec RunnableLambda
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+### 👀 À observer
+
+1. **L'entrée brute est nettoyée** avant d'arriver au retriever. Vérifiez en relisant le contexte injecté.
+2. **La signature horodatée** est ajoutée à la fin, hors du prompt LLM. **C'est crucial** : on **n'envoie pas** au LLM une donnée qu'il pourrait halluciner. Le timestamp doit venir du code, jamais du modèle.
+3. **La chaîne reste un seul `Runnable`** : on peut toujours `.invoke()`, `.stream()`, `.batch()` dessus.
+</script>
+
+<script type="text/markdown">
+## [Cellule Markdown 6] — Récapitulatif & pièges à éviter
+
+### Ce que vous savez maintenant faire
+
+- ✅ Composer une chaîne avec `.pipe()` (prompt → llm → parser)
+- ✅ Inspecter l'entrée/sortie d'une chaîne
+- ✅ Choisir entre `.invoke()`, `.stream()`, `.batch()` selon le besoin
+- ✅ Exécuter plusieurs branches en parallèle avec `RunnableParallel` / `{}`
+- ✅ Conserver l'entrée originale avec `new RunnablePassthrough()`
+- ✅ Insérer du code JavaScript custom avec `RunnableLambda.from()`
+- ✅ Construire un mini-RAG complet en 6 lignes
+
+### Top 5 (+1 spécifique JS) des pièges qui font perdre 1h en debug
+
+| # | Piège | Symptôme | Solution |
+|---|---|---|---|
+| 1 | Mélanger ancien/nouveau LangChain | `TypeError: chain.invoke is not a function` ou imports introuvables | Tout passer en LCEL |
+| 2 | Oublier `StringOutputParser` | Sortie = un `AIMessage` au lieu d'une string | Ajouter `.pipe(parser)` à la fin |
+| 3 | Oublier `RunnablePassthrough` | `Missing value for input variable "question"` dans le prompt | Ajouter `question: new RunnablePassthrough()` |
+| 4 | Passer un objet au lieu d'une string à l'entrée (ou l'inverse) | Erreur cryptique (`toLowerCase is not a function`…) | Vérifier `chaine.first.inputVariables` |
+| 5 | Appeler `.run()`, `.call()` ou `.predict()` (ancienne API) | `TypeError: chaine.run is not a function` | Utiliser `await .invoke()` |
+| 6 | Oublier `await` (spécifique JS) | `Promise { <pending> }` au lieu du résultat | `await chaine.invoke(...)` |
+
+### Le "Tips" final du formateur
+
+> **Pour le reste de la formation, gardez en tête ce mantra :** *"Tout est Runnable, tout se compose avec `.pipe()`, tout s'exécute avec `await .invoke()`."* Si vous comprenez ces 3 idées, vous êtes prêt pour les 13h restantes — y compris les Agents (Jour 2 Module 2), qui sont **eux aussi** des Runnables.
+
+---
+
+## ➡️ Prochaine étape
+
+Dans le **Module 2**, nous allons :
+- Connecter sérieusement Ollama et explorer ses paramètres (temperature, topP, numCtx, ...)
+- Créer des `PromptTemplate` plus avancés (system message, multi-tour)
+- Approfondir les `OutputParsers` (JSON, schémas, listes structurées)
+
+Toute la mécanique LCEL que vous venez d'apprendre **restera identique**. C'est ça, la beauté du framework.
+</script>
+
+</main>
+</body>
+</html>

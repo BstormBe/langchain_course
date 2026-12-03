@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 11 · Coûts & déploiement (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 2 — Module 11 : Coûts, optimisation & déploiement
+
+> **Version JavaScript** de `notebooks/jour2/11_couts_deploiement.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- **Mesurer** la consommation de tokens d'une chaîne RAG et **estimer son coût** selon le fournisseur.
+- Connaître les **leviers d'optimisation** (taille du contexte, `k`, modèle, cache).
+- Savoir **exécuter l'application localement ou dans le cloud** (conteneur + variables d'environnement).
+
+> Ce module couvre les points du programme *« Exécution locale ou cloud de l'application »* et *« Bonnes pratiques de débogage, optimisation et coût »*.
+
+---
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : `UsageCounter` agrège les tokens **par modèle**, sur toute la chaîne (utile quand une chaîne appelle plusieurs LLM) — exactement le rôle de `UsageMetadataCallbackHandler` en Python.
+
+> **Pourquoi un callback plutôt que lire `response.usage_metadata` ?** Sur un appel direct au modèle (`await llm.invoke(...)`), l'`AIMessage` renvoyé porte bien `usage_metadata` : c'est la méthode la plus simple. Mais dans une chaîne terminée par `StringOutputParser`, on ne récupère qu'une `string` : les métadonnées sont perdues. Le callback, lui, voit passer **chaque** appel LLM de la chaîne, quel que soit ce qui suit.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+> **Attention** : le local n'est pas « gratuit » — il coûte en matériel (GPU), en électricité et en exploitation. Le bon raisonnement compare un **coût total**, pas seulement le prix par token.
+
+## 11.1 — Les leviers d'optimisation
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+| Levier | Effet | Risque |
+|---|---|---|
+| Réduire `k` / la taille des chunks | Moins de tokens en entrée | Moins de contexte → réponses incomplètes |
+| Modèle plus petit pour les tâches simples (routage, classification) | Coût / latence ↓ | Qualité ↓ sur les cas complexes |
+| Cache des réponses identiques (option `cache` du modèle) | 0 token sur les répétitions | Réponses figées |
+| `numPredict` / `maxTokens` / consignes de concision | Moins de tokens en sortie | Réponses tronquées |
+| Streaming | Latence **perçue** ↓ (pas le coût) | — |
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+> **Note** : dans LangChain.js, le cache est consulté par `invoke()` / `batch()`, mais pas par `stream()` sur `ChatOllama` (le chemin de streaming appelle directement le modèle). Pour une démo de cache, reste sur `invoke()`.
+
+## 11.2 — Exécuter l'application : local ou cloud
+
+Notre application Python (Streamlit, Module 9) est déjà **conteneurisée**. Le même conteneur tourne :
+
+| Cible | Comment | LLM |
+|---|---|---|
+| Poste du développeur | `docker compose up` (ce que nous utilisons) | Ollama local |
+| Serveur interne / VM | Même `docker compose`, GPU si possible | Ollama local ou cloud |
+| Cloud managé (Azure Container Apps, Cloud Run, AWS App Runner…) | Image poussée sur un registre, variables d'env. | API cloud (Ollama rarement : pas de GPU) |
+
+Ce tableau vaut **à l'identique** pour une application JavaScript : la version de « production » de la page du Module 9 est un petit serveur Node.js (qui détient les clés et appelle le LLM) + une page web, le tout dans un conteneur.
+
+**Règles d'or** (les mêmes en Python et en JS) :
+1. **Configuration par variables d'environnement** : `LLM_MODEL`, `OLLAMA_HOST`, clés API → jamais dans le code (`process.env.OLLAMA_HOST` côté Node, l'équivalent de `os.environ`).
+2. **Secrets** dans le gestionnaire du cloud (Key Vault, Secret Manager), pas dans l'image — et **jamais dans le code envoyé au navigateur**.
+3. **Index vectoriel** : volume persistant ou base managée (Chroma serveur, pgvector…), pas le disque éphémère du conteneur (et pas un `MemoryVectorStore` reconstruit à chaque démarrage, comme dans ces pages de formation).
+4. **Observabilité** : traces LangSmith (`LANGSMITH_TRACING=true`, également pris en charge par LangChain.js côté serveur) ou Langfuse auto-hébergé.
+
+Exemple minimal côté Python (app Streamlit) :
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY demo_streamlit_app.py .
+ENV LLM_MODEL=anthropic:claude-haiku-5-5
+EXPOSE 8501
+CMD ["streamlit", "run", "demo_streamlit_app.py", "--server.address=0.0.0.0"]
+```
+
+Équivalent pour un serveur Node.js (ici un hypothétique `server.mjs` qui sert la page et expose la route de chat) :
+
+```dockerfile
+FROM node:22-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY server.mjs ./
+COPY public/ ./public/
+ENV LLM_MODEL=anthropic:claude-haiku-5-5
+EXPOSE 3000
+CMD ["node", "server.mjs"]
+```
+</script>
+
+<script type="text/markdown">
+## Récapitulatif Module 11
+- Mesurer d'abord : `response.usage_metadata` sur un appel direct, ou un callback (`UsageCounter`, l'équivalent maison de `UsageMetadataCallbackHandler`) sur une chaîne.
+- Le coût = tokens entrée × prix + tokens sortie × prix, × volume. Le RAG pèse surtout en **entrée** (le contexte).
+- Leviers : `k`, taille des chunks, modèle adapté à la tâche, cache (`cache: new InMemoryCache()`), concision.
+- Déployer = un conteneur + de la configuration. Le code LangChain ne change pas entre local et cloud.
+</script>
+
+</main>
+</body>
+</html>

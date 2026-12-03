@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 2 · Prompts & Parsers (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 1 — Module 2 : Ollama, PromptTemplates & OutputParsers
+
+> **Version JavaScript** de `notebooks/jour1/02_ollama_prompts_parsers.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Maîtriser les **PromptTemplates** (simples, chat, multi-messages).
+- Comprendre les **OutputParsers** : `StringOutputParser`, `JsonOutputParser`, et la validation par schéma.
+- Construire la **première brique de notre fil rouge** : un classifieur de questions de support.
+
+---
+</script>
+
+<script type="text/markdown">
+## 2.1 — PromptTemplate : du prompt statique au prompt dynamique
+
+### Concept
+Un `PromptTemplate` est un texte avec des **variables** que tu remplis au moment de l'appel. C'est l'équivalent d'un *template literal* JavaScript (`` `Bonjour ${nom}` ``), mais avec :
+- de la validation (variables manquantes = erreur claire),
+- la possibilité de **composer** des templates (un template système + un template utilisateur),
+- l'intégration native avec le pipe LCEL.
+
+### Analogie
+C'est un **modèle de courrier** dans Word : le squelette est figé (« Cher [Nom], votre commande [Numéro] est prête »), tu n'as plus qu'à remplir les variables.
+
+### Tips du formateur
+> Le piège classique : oublier qu'un prompt est **du texte**. Si ton template contient des accolades littérales (par exemple du JSON dans un exemple few-shot), il faut les **doubler** : `{{` et `}}` pour échapper. Sinon LangChain croit que c'est une variable et plante (`Missing value for input variable`).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : `ChatPromptTemplate` rend une **liste structurée de messages** (system + human), c'est exactement ce qu'attend un ChatModel comme `ChatOllama`. La distinction system/human est cruciale : le LLM traite différemment ses instructions de fond et la requête courante.
+
+> **Python → JavaScript** : `from_template` → `fromTemplate`, `format_messages(question=...)` → `await formatMessages({ question: ... })`. Les variables passent dans **un objet**, et toutes les méthodes de formatage sont asynchrones.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+## 2.2 — OutputParsers : transformer le texte en données utilisables
+
+### Concept
+Un LLM produit du **texte**. Mais ton application a besoin de **données structurées** : un objet, une liste. C'est le rôle de l'OutputParser.
+
+Les trois principaux :
+
+| Parser (JS) | Sortie | Usage |
+|--------|--------|-------|
+| `StringOutputParser` | `string` | Quand tu veux juste le texte. |
+| `JsonOutputParser` | objet JS | Le LLM produit du JSON, tu obtiens un objet. |
+| `StructuredOutputParser.fromZodSchema(...)` | objet validé | Validation **et** typage forts via un schéma **Zod** (l'équivalent JS de `PydanticOutputParser` — voir Jour 2). |
+
+### Analogie
+L'OutputParser, c'est le **douanier** à la sortie du LLM : il vérifie que la marchandise est conforme et la traduit dans le format attendu par ton application.
+
+### Tips du formateur
+> **Astuce production** : avec un petit modèle local (4B), le JSON parsing échoue parfois (le modèle ajoute du texte autour, oublie une accolade). Toujours wrapper dans un `try/catch` et logger la sortie brute pour debug. Pour fiabiliser : utiliser un parser à **schéma** (Zod en JS, Pydantic en Python) dont les *format instructions* sont injectées dans le prompt — ça force le modèle à respecter le schéma.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : `ticket` est un **objet JavaScript**, pas une string. Tu peux directement faire `ticket.urgence`. C'est exactement ce qu'attendrait ton API de ticketing.
+
+> **Si le parsing échoue** : c'est typique avec un petit modèle. Augmente la taille du modèle (`gemma3:12b`) ou améliore les instructions du prompt avec un exemple (few-shot — voir Jour 2 Module 6).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : la 3e question (CRITIQUE) doit ressortir avec `urgence: critique`. Si gemma3:4b se trompe, c'est l'occasion de discuter avec les apprenants : *comment fiabiliser ?* Réponses : exemples few-shot, prompt plus directif, ou modèle plus gros.
+
+## Récapitulatif Module 2
+- `PromptTemplate` (1 message) vs `ChatPromptTemplate` (system + human + ai).
+- `JsonOutputParser` transforme la sortie texte en objet JS.
+- Le `format_instructions` est la clé pour fiabiliser un parsing JSON local (en JS, on l'écrit soi-même quand le parser n'a pas de schéma).
+- On a posé la **première brique du fil rouge** : un classifieur de tickets.
+
+**Module suivant** : on attaque les **embeddings** et le **vector store**, pour donner de la mémoire à notre assistant.
+</script>
+
+</main>
+</body>
+</html>

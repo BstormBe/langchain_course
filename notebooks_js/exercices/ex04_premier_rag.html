@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 04 · Ton premier RAG (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 04 — Ton premier RAG
+
+> **Version JavaScript** de `exercices/enonces/ex04_premier_rag.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Rappel : `prompt.pipe(llm).pipe(parser)` remplace le `|` de Python, et chaque appel se fait avec `await`.
+
+**Module concerné :** Jour 1 — Module 4 (RAG Local)
+**Durée estimée :** 30 minutes
+
+## Contexte
+Construire ta propre chaîne RAG complète à partir de zéro, sans recopier le code du module.
+
+> **Différence avec Python** : en Python, on recharge l'index Chroma persisté au Module 5 (`data/chroma_db_v2`, collection `support_kb_full`). Ici, l'index est un `MemoryVectorStore` qui vit dans la page : il est perdu à chaque rechargement. La **première cellule de code est donc fournie** : elle reconstruit le même index que le Module 5 (les 4 fichiers de `data/support_kb/`, découpés en chunks de 600 caractères avec 80 de recouvrement, même modèle d'embeddings `Xenova/all-MiniLM-L6-v2`). Exécute-la, puis écris la suite.
+
+## Consigne
+
+1. Exécuter la cellule fournie, qui reconstruit l'index (`vectorstore`) — l'équivalent du rechargement de l'index Chroma du Module 5.
+2. Créer un retriever avec `k: 3` (`vectorstore.asRetriever({ k: 3 })`).
+3. Construire un `ChatPromptTemplate` (`@langchain/core/prompts`) avec :
+   - un system prompt qui force le LLM à répondre **uniquement** depuis le contexte,
+   - le contexte injecté dans `{context}`,
+   - la question utilisateur dans `{question}`.
+4. Assembler la chaîne RAG en LCEL pur (`ChatOllama` de `@langchain/ollama`, `StringOutputParser` de `@langchain/core/output_parsers`), avec l'URL `env.OLLAMA_HOST` et le modèle `env.OLLAMA_MODEL`.
+5. Tester sur les 4 questions ci-dessous.
+6. Pour **chaque** question, afficher :
+   - les sources des documents récupérés (`metadata.source`),
+   - la réponse du LLM.
+
+## Questions à tester
+```js
+const questions = [
+  "Comment puis-je activer le MFA ?",
+  "Que faire si l'imprimante affiche des pages blanches ?",
+  "Le VPN GlobalProtect ne se connecte pas, par où commencer ?",
+  "Quel est le numéro de téléphone du PDG ?", // piège : pas dans la KB !
+];
+```
+
+## Critères de réussite
+- Les 3 premières questions ont une réponse cohérente avec la KB.
+- La 4e question fait dire au LLM **qu'il ne sait pas** (pas d'invention).
+- Pour chaque question, on voit clairement quelles sources ont été utilisées.
+
+## Bonus
+Mesure le temps d'exécution de chaque question (utilise `performance.now()`, l'équivalent de `time.perf_counter()`, en millisecondes).
+Quelle est l'étape la plus lente : retriever, LLM, parser ?
+
+---
+
+*Solution disponible auprès du formateur.*
+*Ne la consulte qu'après avoir essayé !*
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Code fourni : reconstruire l'index du Module 5
+// ============================================================
+// En Python, on recharge l'index Chroma persisté (data/chroma_db_v2).
+// Ici, le MemoryVectorStore est perdu au rechargement de la page :
+// on le reconstruit (chargement des .md, découpage, embeddings).
+
+import { Document } from "@langchain/core/documents";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+
+const DATA_DIR = "../../data"; // chemin relatif à cette page
+const KB_FILES = [
+  "support_kb/kb_compte.md",
+  "support_kb/kb_logiciel.md",
+  "support_kb/kb_materiel.md",
+  "support_kb/kb_reseau.md",
+];
+
+// 1) Chargement des Markdown (l'équivalent de DirectoryLoader)
+const docsKb = [];
+for (const f of KB_FILES) {
+  const pageContent = await (await fetch(`${DATA_DIR}/${f}`)).text();
+  docsKb.push(new Document({ pageContent, metadata: { source: `data/${f}` } }));
+}
+
+// 2) Découpage : mêmes réglages qu'au Module 5
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 600,
+  chunkOverlap: 80,
+  separators: ["\n\n", "\n", ". ", " ", ""],
+});
+const chunks = await splitter.splitDocuments(docsKb);
+
+// 3) Embeddings (même modèle qu'à l'indexation, sinon mismatch) + index en mémoire
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`Index chargé : ${vectorstore.memoryVectors.length} chunks.`);
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

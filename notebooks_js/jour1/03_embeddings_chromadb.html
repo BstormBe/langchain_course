@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 3 · Embeddings & base vectorielle (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 1 — Module 3 : Embeddings locaux & ChromaDB
+
+> **Version JavaScript** de `notebooks/jour1/03_embeddings_chromadb.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Comprendre **ce qu'est un embedding** et pourquoi c'est la fondation du RAG.
+- Utiliser un modèle d'embeddings **local** via HuggingFace (pas de clé API) — ici avec **transformers.js**, qui fait tourner le modèle **dans le navigateur**.
+- Créer **notre première base vectorielle** et faire une recherche sémantique.
+
+> **Note JavaScript** : la version Python utilise ChromaDB. Le client JavaScript de Chroma a besoin d'un **serveur Chroma** qui tourne à côté ; pour que cette page fonctionne seule, on utilise ici le **`MemoryVectorStore`** de LangChain.js : même API de vector store (`fromDocuments`, `addDocuments`, `similaritySearch`, `asRetriever`…), mais tout est stocké **en mémoire dans la page** — un rechargement de la page efface l'index.
+
+---
+</script>
+
+<script type="text/markdown">
+## 3.1 — Qu'est-ce qu'un embedding ?
+
+### Concept
+Un **embedding** est la traduction d'un texte en un **vecteur de nombres** (par exemple 384 dimensions). Plus deux textes sont proches sémantiquement, plus leurs vecteurs sont proches dans l'espace vectoriel.
+
+```
+"Mon imprimante est en panne"      -> [0.12, -0.34, 0.89, ...]
+"L'imprimante ne fonctionne plus"  -> [0.13, -0.32, 0.88, ...]   <- très proche !
+"La météo à Paris demain"          -> [0.91, 0.05, -0.42, ...]   <- très loin.
+```
+
+### Analogie
+Pense aux embeddings comme à des **coordonnées GPS** sur une carte. Deux maisons voisines ont des coordonnées proches, deux maisons à l'autre bout du monde ont des coordonnées éloignées. Idem pour les textes : le sens devient une géographie.
+
+### Tips du formateur
+> **Erreur classique** : confondre "mots-clés" et "sémantique". Une recherche par mots-clés sur "panne imprimante" rate "scanner KO" — pourtant c'est le même genre de problème pour le support. Les embeddings capturent le **sens**, pas les chaînes de caractères.
+
+> **Choix du modèle** : on utilise `all-MiniLM-L6-v2` — 384 dimensions, support multilingue acceptable, **rapide même sur CPU**. En Python c'est `sentence-transformers/all-MiniLM-L6-v2` ; en JavaScript on prend `Xenova/all-MiniLM-L6-v2`, **le même modèle** converti au format ONNX pour transformers.js. Pour du français pur, on peut prendre `dangvantuan/sentence-camembert-base` ou `intfloat/multilingual-e5-base` (meilleurs en français mais plus lourds).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : la première exécution prend 10-30 secondes (téléchargement). Les suivantes sont quasi-instantanées. La dimension affichée est **384** — c'est la taille du vecteur produit pour chaque texte.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : les phrases 1 et 2 (imprimante en panne / ne fonctionne plus) ont une similarité ~0.9. La phrase 3 (scanner) reste proche (~0.5). La phrase 5 (tarte aux pommes) est éloignée de tout (<0.2). **C'est ça la sémantique en action.**
+
+> **Nuance** : `all-MiniLM-L6-v2` a surtout été entraîné sur de l'anglais. Sur ces phrases françaises, les valeurs réellement obtenues sont plus « tassées » que les ordres de grandeur ci-dessus (P1/P2 autour de 0.6, le reste autour de 0.4). Ce qui compte, c'est l'**ordre relatif** : P1/P2 reste le couple le plus proche, et P2/P3 (imprimante/scanner) passe devant les phrases sans rapport. Bon prétexte pour reparler des modèles spécialisés français cités plus haut.
+</script>
+
+<script type="text/markdown">
+## 3.2 — ChromaDB : stocker et chercher des vecteurs
+
+### Concept
+Une **base vectorielle** est une base de données spécialisée dans le stockage de vecteurs et la recherche de plus-proches-voisins. Tu lui donnes une question (vectorisée), elle te rend les N documents stockés dont les vecteurs sont les plus proches.
+
+ChromaDB est :
+- 100% local (pas besoin de serveur Postgres ou autre),
+- persistant sur disque,
+- intégré nativement à LangChain.
+
+> **Dans cette page** : on utilise `MemoryVectorStore` à la place de Chroma (voir la note en haut de page). Il n'est **pas persistant** : c'est un simple tableau de vecteurs en mémoire, parcouru à chaque recherche. Parfait pour apprendre et pour quelques milliers de chunks ; en application réelle côté JavaScript, on brancherait un vrai serveur (Chroma, pgvector, Qdrant…) avec **le même code LangChain**, seule la classe du vector store change.
+
+### Analogie
+C'est un **moteur de recherche** mais qui cherche par **sens**, pas par mots-clés. Google utilise ce genre de tech pour comprendre que "comment soigner un rhume" et "remèdes contre la grippe" sont liés.
+
+### Tips du formateur
+> **Erreur courante** : recréer la collection à chaque exécution du notebook. En Python, si tu utilises `persist_directory`, ChromaDB charge automatiquement la base existante au prochain run. Pas besoin de tout ré-indexer. (Ici, sans persistance, on ré-indexe à chaque chargement de page — c'est rapide sur notre petite KB.)
+
+> **Performance** : Chroma est très bien pour < 1M de vecteurs. Au-delà, regarde du côté de **FAISS**, **Qdrant** ou **Weaviate**. Mais pour la formation et 99% des cas en entreprise, Chroma suffit.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : 4 documents indexés. Ici, re-exécuter la cellule **recrée** un store neuf (toujours 4 docs). Avec Chroma persistant en Python, chaque exécution rajoute les 4 docs dans la même collection et le compteur monte — idem ici si tu appelais `vectorstore.addDocuments(docsInternes)` plusieurs fois. En conditions réelles, on utilise un ID stable pour éviter les doublons (on verra ça au Module 5).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : malgré l'absence du mot "imprimante" dans la question, le document sur le spooler d'imprimante remonte en premier — l'embedding a capté que scanner et imprimante sont sémantiquement proches.
+
+> **Score — attention, convention inversée par rapport à Python** : avec ChromaDB, `similarity_search_with_score` renvoie une **distance** : **plus c'est BAS, mieux c'est** (0 = identique). Le `MemoryVectorStore` de LangChain.js renvoie au contraire une **similarité cosinus** : **plus c'est HAUT, mieux c'est** (1 = identique, ~0 = sans rapport). Même nom de méthode, sens opposé selon le vector store — un piège qui fait perdre une heure aux apprenants. **Vérifie toujours la convention de ton store avant de fixer un seuil.**
+
+## Récapitulatif Module 3
+- Un embedding = un vecteur capturant le sens d'un texte.
+- `HuggingFaceTransformersEmbeddings` + `all-MiniLM-L6-v2` = stack 100% locale, qui tourne même dans le navigateur.
+- Une base vectorielle (Chroma en Python, `MemoryVectorStore` ici) stocke les vecteurs + permet la recherche sémantique.
+- On a indexé 4 docs et fait notre première recherche par sens.
+
+**Module suivant** : on connecte tout ça à un LLM pour faire **un vrai RAG**.
+</script>
+
+</main>
+</body>
+</html>

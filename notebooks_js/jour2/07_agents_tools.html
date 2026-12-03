@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 7 · Agents & Tools (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 2 — Module 7 : Agents & Tools
+
+> **Version JavaScript** de `notebooks/jour2/07_agents_tools.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Comprendre la **différence entre une chaîne et un agent**.
+- Donner au LLM des **outils** : fonctions JavaScript qu'il peut appeler.
+- Construire un **agent support** capable de chercher dans la KB ET de créer un ticket.
+
+---
+</script>
+
+<script type="text/markdown">
+## 7.1 — Chaîne vs Agent : qui décide ?
+
+### Concept
+- Une **chaîne** suit un chemin **fixe** : prompt → LLM → parser. C'est le développeur qui décide de l'enchaînement.
+- Un **agent** reçoit un objectif et **décide lui-même** des étapes à exécuter, en utilisant les outils qu'on lui fournit. C'est le LLM qui décide.
+
+```
+Chaîne   : Question -> RAG -> Réponse                     (1 chemin possible)
+Agent    : Question -> "j'ai besoin de chercher la KB"    (LLM choisit)
+                   -> "puis je crée un ticket"            (LLM choisit)
+                   -> Réponse finale
+```
+
+### Analogie
+- Une chaîne, c'est une **recette de cuisine** : étapes figées dans l'ordre.
+- Un agent, c'est un **chef cuisinier** à qui tu donnes un frigo et qui décide quoi cuisiner.
+
+### Tips du formateur
+> **N'utilise PAS un agent quand une chaîne suffit.** Les agents sont :
+> - Plus lents (plusieurs allers-retours LLM).
+> - Plus chers (plus de tokens).
+> - Moins prévisibles (le LLM peut prendre une mauvaise décision).
+>
+> Règle empirique : si tu peux écrire le workflow comme un graphe **fixe**, fais une chaîne. Tu choisis un agent quand le chemin **dépend du contenu** de la requête.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : les noms des tools, leurs descriptions et leurs schémas sont exposés au LLM. En Python, le schéma est **déduit des type hints** ; en JavaScript (pas de types à l'exécution), c'est **toi qui le déclares** avec zod — c'est plus verbeux mais plus explicite.
+
+> **Tips formateur** : insiste sur la qualité des descriptions (les docstrings en Python). Un tool avec une description vague (`"calcule des trucs"`) ne sera jamais appelé correctement par le LLM. Plus la doc est claire, mieux le LLM choisit. Les `.describe("...")` sur chaque champ zod aident aussi.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : `tool_calls` n'est **PAS vide** — le LLM a décidé d'appeler `calculer({ expression: "17*23" })`. Note que **rien n'a encore été exécuté** : le LLM ne fait que dire "voilà ce que je veux exécuter". C'est à toi (ou à un agent) de réellement appeler la fonction.
+
+> **Piège petit modèle** : avec `llama3.2:3b`, il arrive que `tool_calls` soit vide et que le modèle réponde directement en texte. Ce n'est pas un bug de ton code : c'est le LLM qui décide. Le code doit **toujours** prévoir ce cas (c'est ce que fait la boucle de la cellule suivante).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : le LLM enchaîne plusieurs étapes :
+1. Il comprend qu'il doit créer un ticket → appelle `creer_ticket`.
+2. Il voit qu'on demande aussi l'heure → appelle `heure_actuelle`.
+3. Il synthétise une réponse finale.
+
+C'est le pattern **ReAct** (Reasoning + Acting) en action.
+
+> **Tips formateur** : les petits modèles (3-4B) ont parfois du mal à choisir le bon tool, ou bouclent. Si ton agent boucle, ajoute une **borne maxIter** (déjà fait ici) et logge les itérations pour debug.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : `await agentExecutor.invoke(...)` retourne un état `{ messages: [...] }` — c'est la grosse différence avec l'ancien `AgentExecutor` qui retournait `{ output: ... }`. La trace via `.stream(..., { streamMode: "values" })` te montre chaque étape du graphe : message utilisateur, décision du LLM (`tool_calls`), résultat du tool, réponse finale. C'est l'équivalent moderne et productionnable de `verbose=True`.
+
+> **Tips formateur** : `createAgent` accepte une option `checkpointer: new MemorySaver()` (`import { MemorySaver } from "@langchain/langgraph"`, l'`InMemorySaver` de Python) qui persiste l'état conversationnel d'un appel à l'autre (on passe alors `{ configurable: { thread_id: "..." } }` à `invoke`). C'est la base d'un agent avec mémoire — à explorer en Module 8 ou en bonus.
+
+> **L'API bouge vite — c'est normal** : en moins d'un an, l'API agent de LangChain a traversé trois noms : `AgentExecutor` (0.x, aujourd'hui dans `@langchain/classic`) → `createReactAgent` de LangGraph → `createAgent` du paquet `langchain` (1.x). Retiens les **concepts** (LLM + tools + boucle ReAct + état de messages), pas l'API exacte qui re-bougera.
+
+## Récapitulatif Module 7
+- Chaîne = chemin fixe ; agent = chemin dynamique décidé par le LLM.
+- `tool(fn, { name, description, schema })` : c'est la `description` (la docstring en Python) qui guide le LLM.
+- `bindTools(outils)` attache les tools au modèle, qui produit des `tool_calls`.
+- En LangChain.js 1.x, l'agent canonique est : `import { createAgent } from "langchain"`.
+- `await agent.invoke()` retourne l'état final `{ messages: [...] }`, `.stream(..., { streamMode: "values" })` permet de tracer chaque étape.
+
+**Module suivant** : on **valide** les sorties du LLM avec **zod** (l'équivalent JS de Pydantic), pour structurer les tickets de manière fiable.
+</script>
+
+</main>
+</body>
+</html>

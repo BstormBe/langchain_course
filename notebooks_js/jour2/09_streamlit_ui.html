@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 9 · Interface utilisateur (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 2 — Module 9 : Interface Streamlit
+
+> **Version JavaScript** de `notebooks/jour2/09_streamlit_ui.ipynb`. **Streamlit n'existe qu'en Python** : dans cette version, on garde la théorie Streamlit comme contexte, puis on construit **la même application** (chat RAG en streaming + sources + génération de ticket) **directement dans la page**, avec LangChain.js et quelques lignes de DOM. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Découvrir **Streamlit**, le moyen le plus rapide d'avoir une UI Python — et voir son équivalent en JavaScript.
+- Brancher l'**assistant support complet** (RAG + ticket structuré) derrière une UI.
+- Comprendre les patterns utiles (`session_state`, `st.cache_resource` en Streamlit ; leurs équivalents JS).
+
+---
+</script>
+
+<script type="text/markdown">
+## 9.1 — Pourquoi Streamlit pour la formation ?
+
+### Concept
+Streamlit transforme un script Python en application web en **quelques minutes**. Pas de HTML, CSS ou JS à écrire. Idéal pour :
+- des POC d'IA,
+- des dashboards de data science,
+- des outils internes (ce qu'on fait ici).
+
+En JavaScript, on n'a pas besoin de ce "traducteur" : le navigateur **est** l'interface. Le prix à payer, c'est d'écrire soi-même un peu de HTML/DOM — c'est ce qu'on fait plus bas, en une cellule.
+
+### Analogie
+Si Flask/FastAPI sont des **moteurs de voiture** (puissants mais demandent un châssis), Streamlit c'est un **karting** : on s'assoit, on roule. En JS, on a directement le châssis (le navigateur) : on visse le moteur (LangChain.js) dessus.
+
+### Tips du formateur
+> **À ne PAS utiliser Streamlit pour** : des apps multi-utilisateurs avec authentification fine, des UI complexes type SaaS, ou des back-ends API (utilise FastAPI). Streamlit brille sur les outils internes 1-50 utilisateurs.
+</script>
+
+<script type="text/markdown">
+## 9.2 — Le code de notre app
+
+Côté Python, Streamlit ne tourne **pas dans un notebook** : il faut un fichier `.py` lancé via `streamlit run`. L'app de référence est `examples/demo_streamlit_app.py`.
+
+### Structure type d'une app Streamlit RAG (et son équivalent dans cette page)
+| Streamlit (Python) | Cette page (JavaScript) |
+|---|---|
+| `@st.cache_resource` : objets lourds (LLM, embeddings, vectorstore) créés une fois | des `const` de premier niveau, créées une fois à l'exécution de la cellule et réutilisées |
+| `st.session_state.messages` : historique de conversation | un simple tableau JS `messages`, qui vit tant que la page est ouverte |
+| `st.chat_input` + `st.chat_message` | un `<form>` + des `<div class="msg">` |
+| Sidebar (modèle, `k` du retriever, température) | une barre de réglages (`<input type="range">`) au-dessus du chat |
+
+### Tips du formateur
+> **Le piège classique** : recharger les embeddings à chaque rerun de Streamlit. Sans cache, ça prend 10s par interaction. **Toujours wrapper le setup lourd dans `@st.cache_resource`.** En JS, le piège équivalent est de reconstruire l'index dans le gestionnaire de clic : on le construit **une fois**, en dehors.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+## 9.3 — Lancer l'application
+
+**Version Python** — dans un **terminal** (pas dans le notebook) :
+
+```bash
+cd /workspace/examples
+streamlit run demo_streamlit_app.py --server.address=0.0.0.0
+```
+
+Puis ouvre **http://localhost:8501** dans ton navigateur.
+
+> **Tips formateur** (version Python) : tu peux ouvrir un **Terminal** intégré à JupyterLab via `File → New → Terminal`. Pratique pour ne pas quitter l'environnement.
+
+**Version JavaScript** — rien à lancer : l'application va s'afficher **sous la cellule 3** de cette page. Mais d'abord, la même bonne pratique qu'en Python : tester le backend seul.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : si cette cellule te donne une réponse cohérente, l'interface fonctionnera. Si elle plante, c'est dans `buildRagChain()` qu'il faut chercher — pas dans l'UI.
+
+> **Différence avec Python** : l'index Chroma persistant (`/workspace/data/chroma_db_demo`) n'existe pas dans le navigateur. On reconstruit l'index **en mémoire** (`MemoryVectorStore`) à chaque ouverture de la page : quelques secondes pour 4 fichiers, c'est acceptable ici.
+</script>
+
+<script type="text/markdown">
+## 9.4 — L'application dans la page
+
+La cellule suivante construit l'équivalent de `main()` dans `demo_streamlit_app.py` :
+- **réglages** : `k` (1 à 6) et température (0 à 1), comme la sidebar Streamlit ;
+- **chat** : la réponse s'affiche **en streaming** (`chain.stream()`, avec le curseur `▌`), suivie des **sources** utilisées ;
+- **historique** : conservé dans un tableau JS (l'équivalent de `st.session_state.messages`) ;
+- **ticket** : un bouton transforme la dernière demande en ticket structuré (`withStructuredOutput`, Module 8).
+
+La cellule **se termine tout de suite** : elle ne fait que poser l'interface. Ensuite, c'est l'interface qui appelle la chaîne à chaque question.
+
+> **Petit écart assumé** : l'app Python n'affiche pas les sources (elles sont seulement injectées dans le contexte). Ici on les affiche sous chaque réponse : c'est un réflexe à prendre pour tout assistant RAG.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** :
+- La réponse s'écrit **progressivement** : c'est `chain.stream()`, exactement comme `for chunk in chain.stream(...)` dans l'app Streamlit.
+- Change `k` puis repose la même question : la liste des sources s'allonge (et le prompt aussi — on mesurera son coût au Module 11).
+- Le bouton ticket réutilise le schéma zod du Module 8 : le JSON affiché est déjà **validé**.
+
+> **Tips formateur** : différence de modèle mental à souligner. Streamlit **ré-exécute tout le script** à chaque interaction (d'où `session_state` et `cache_resource`). Une page JS, elle, **ne se ré-exécute pas** : on branche des gestionnaires d'événements (`onsubmit`, `onclick`) et l'état vit simplement dans des variables.
+</script>
+
+<script type="text/markdown">
+## 9.5 — Et dans une vraie application JavaScript ?
+
+Cette page appelle Ollama **directement depuis le navigateur**. C'est parfait pour la formation (tout est local), mais ce n'est pas l'architecture d'une vraie app :
+
+- **La clé API ne doit jamais être dans le navigateur.** Avec un fournisseur cloud (Anthropic, OpenAI…), tout code exécuté dans la page est lisible par l'utilisateur : la clé serait exposée à n'importe qui ouvrant les outils de développement.
+- **On sépare donc front et back** :
+  - une **page** (HTML/JS, ou un framework front) qui gère l'UI : formulaire, affichage en streaming, sources ;
+  - un **petit serveur Node.js** (par exemple une route Express, ou une route d'API dans un framework full-stack comme Next.js) qui détient la clé, construit la chaîne LangChain.js et renvoie la réponse — en streaming si besoin (réponse HTTP envoyée morceau par morceau, que la page lit au fur et à mesure).
+- Le code LangChain.js de la cellule 2 (`buildRagChain`, `descriptionToTicket`) se déplace **tel quel** côté serveur : seul `fetch("../../data/...")` devient une lecture de fichier, et `MemoryVectorStore` devient une base vectorielle persistante.
+
+C'est le même découpage qu'en Python avec Streamlit (UI) + FastAPI (API) quand l'outil interne devient un vrai produit.
+</script>
+
+<script type="text/markdown">
+## Récapitulatif Module 9
+- Streamlit = la voie rapide pour une UI Python ; en JS, le navigateur **est** l'UI : quelques éléments DOM suffisent.
+- `@st.cache_resource` pour le LLM/embeddings/vectorstore (sinon catastrophe perf) ; en JS : on construit ces objets **une fois**, hors des gestionnaires d'événements.
+- `session_state` pour l'historique conversationnel ; en JS : un simple tableau.
+- Toujours **tester le backend en isolation** avant de le brancher.
+- En production : LLM et clés **côté serveur**, jamais dans la page.
+
+**Module suivant** : **debug, observabilité et limites** des modèles locaux.
+</script>
+
+</main>
+</body>
+</html>

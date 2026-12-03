@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 08 · Validation zod d'un rapport d'incident (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 08 — Validation zod d'un rapport d'incident
+
+> **Version JavaScript** de `exercices/enonces/ex08_pydantic_rapport.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Pydantic étant une bibliothèque Python, on utilise son équivalent JavaScript : **zod** (`import { z } from "zod"`), comme au module 8. Le fichier garde le nom `ex08_pydantic_rapport` pour rester aligné avec la version Python.
+
+**Module concerné :** Jour 2 — Module 8 (Pydantic & validation ; zod en JS)
+**Durée estimée :** 25 minutes
+
+## Contexte
+À chaque incident majeur (P1), un **rapport d'incident** structuré doit être produit. Tu veux qu'un LLM le génère automatiquement à partir d'une description libre, avec **validation stricte**.
+
+## Consigne
+
+1. Définir un schéma zod `RapportIncident` avec :
+   - `titre` : `z.string()` (max 100 caractères).
+   - `severite` : `z.enum(["P1", "P2"])` (le `Literal["P1", "P2"]` de Python).
+   - `services_impactes` : `z.array(z.string())` (au moins 1 élément).
+   - `nb_utilisateurs_impactes` : `z.number().int()` (>= 1).
+   - `actions_immediates` : `z.array(z.string())` (3 à 5 actions).
+   - `responsable` : `z.string()` (l'équipe ou la personne).
+   - `delai_resolution_estime_h` : `z.number()` (entre 0.5 et 48).
+2. Brancher ce schéma avec `llm.withStructuredOutput(RapportIncident)` (`ChatOllama` de `@langchain/ollama`, URL `env.OLLAMA_HOST`).
+3. Tester sur la description d'incident ci-dessous.
+
+> **Différence avec Python** : Pydantic renvoie une **instance de classe** (`type(rapport).__name__ == "RapportIncident"`). zod renvoie un **objet JavaScript simple**, déjà validé : il n'existe pas de « type `RapportIncident` » à l'exécution. On vérifie donc la conformité avec `RapportIncident.safeParse(rapport).success`. De même, la `ValidationError` de Pydantic s'appelle ici `ZodError` (liste des erreurs dans `error.issues`).
+
+## Description de test
+```js
+const description = `
+À 14h32 ce 12 mars 2026, le service Comptabilité a perdu l'accès au serveur ERP Sage X3.
+30 personnes sont bloquées et ne peuvent ni saisir leurs factures ni générer leurs reportings.
+La clôture mensuelle est prévue dans 3 jours. L'équipe Infrastructure investigue : ça ressemble
+à une saturation disque sur le serveur applicatif. Pas d'impact sur les autres services.
+Estimation initiale de remise en route : 2 à 4 heures.
+`;
+```
+
+## Critères de réussite
+- L'objet retourné est conforme au schéma `RapportIncident` (`safeParse(...).success === true`).
+- Toutes les contraintes (`enum`, `min`, `max`) sont respectées (sinon une `ZodError` est levée).
+- `services_impactes` contient au moins `"Comptabilité"` ou `"ERP Sage X3"`.
+
+## Bonus
+Force une **erreur de validation** : reformule la description pour que le LLM mette `nb_utilisateurs_impactes: 0` et capture l'erreur proprement (`try`/`catch`, ou `safeParse` pour l'obtenir sans exception).
+
+---
+
+*Solution disponible auprès du formateur.*
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

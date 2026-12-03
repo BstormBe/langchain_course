@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 09 · Étendre l'app de chat (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 09 — Étendre l'app Streamlit
+
+> **Version JavaScript** de `exercices/enonces/ex09_streamlit_etendu.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Streamlit n'existe qu'en Python : comme au notebook `jour2/09_streamlit_ui.html`, l'application de chat est construite **dans la page** avec quelques éléments DOM, affichés par `display(element)`.
+
+**Module concerné :** Jour 2 — Module 9 (Streamlit)
+**Durée estimée :** 30 minutes
+
+## Contexte
+L'application de départ (l'équivalent de `examples/demo_streamlit_app.py`, fournie dans les cellules 1 et 2 ci-dessous) est fonctionnelle, mais ton manager te demande **3 améliorations** :
+
+1. Ajouter un **bouton « Effacer la conversation »** dans la sidebar.
+2. Afficher dans une zone dépliable (l'équivalent de `st.expander`) **les sources** utilisées par le RAG pour chaque réponse.
+3. Ajouter un **compteur** qui affiche le nombre de questions posées dans la session.
+
+> **Différence avec Python** : il n'y a ni `streamlit run`, ni rerun du script. Les correspondances à connaître :
+>
+> | Streamlit (Python) | Cette page (JavaScript) |
+> |---|---|
+> | `@st.cache_resource` | des `const` de premier niveau, créées **une fois** (cellule 1) |
+> | `st.session_state` | l'objet `session` (cellule 2), qui vit tant que la page est ouverte |
+> | `st.sidebar` | le panneau `sidebar` à gauche du chat |
+> | `st.expander("…")` | l'élément HTML `<details>` + `<summary>` |
+> | `st.metric("Questions posées", n)` | un élément dont on change le `textContent` |
+> | streaming (`placeholder.markdown(full + "▌")`) | la bulle de réponse mise à jour à chaque token |
+>
+> L'index Chroma persistant n'existe pas dans le navigateur : la cellule 1 le reconstruit en mémoire (`MemoryVectorStore`). La colonne « ticket » de l'app de départ n'est pas reprise, pour rester centré sur le chat.
+
+## Consigne
+
+1. Exécute les cellules 1 et 2 : l'app de départ s'affiche sous la cellule 2. Pose-lui une question.
+2. **Modifie directement la cellule 2** (c'est ta copie `mon_app.py`) pour implémenter les 3 améliorations, puis ré-exécute-la : la nouvelle interface s'affiche.
+3. La cellule vide en bas sert à tes essais (par exemple : piloter l'interface pour la tester, voir le bonus 2).
+
+## Indications
+
+### Pour le bouton « Effacer »
+```js
+const boutonEffacer = el("button", { type: "button", textContent: "Effacer la conversation" });
+boutonEffacer.onclick = () => {
+  session.messages = [];
+  msgs.replaceChildren(); // pas de st.rerun() : il faut aussi vider l'affichage
+};
+```
+
+### Pour les sources
+Modifie `buildRagChain()` pour qu'elle renvoie **à la fois** la réponse et les docs sources. Ou bien, fais 2 appels distincts : un pour `vectorstore.asRetriever({ k }).invoke(question)`, un pour la chaîne de génération (à qui tu passes le contexte construit avec ces mêmes docs). Pour le dépliable :
+```js
+el("details", {}, el("summary", { textContent: "Sources utilisées (3 docs)" }), /* … */);
+```
+
+### Pour le compteur
+Ajoute une clé dans `session` (ex : `nbQuestions`) et incrémente-la à chaque nouvelle question. Attention à **l'ordre** : mets à jour l'affichage **après** l'incrément, sinon le compteur affiche une question de retard (c'est exactement le bug corrigé dans la solution Python).
+
+## Critères de réussite
+- Les 3 fonctionnalités marchent dans l'UI.
+- La conversation est bien réinitialisée par le bouton (état **et** affichage).
+- Les sources affichées sont **réellement** celles utilisées (pas un mock).
+- Le compteur incrémente correctement : 1 après la 1re question, 2 après la 2e.
+
+## Bonus
+1. Ajoute un sélecteur de **modèle** dans la sidebar (un `<select>`, ex : gemma3:4b vs llama3.2:3b si tu as les deux). La liste des modèles installés est donnée par `` fetch(`${OLLAMA_HOST}/api/tags`) ``. Pull le 2e modèle si besoin : `docker exec formation-ollama ollama pull llama3.2:3b`.
+2. Écris un **test automatique** de ton interface (l'équivalent de `AppTest` en Streamlit) : remplis `input.value`, appelle `form.requestSubmit()`, attends la réponse, puis vérifie le compteur et le nombre de bulles affichées.
+
+---
+
+*Solution disponible auprès du formateur.*
+*Ne la consulte qu'après avoir essayé !*
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// CELLULE 1 (fournie) — Backend : index + chaîne RAG
+// ============================================================
+// L'équivalent du haut de demo_streamlit_app.py. Les objets lourds
+// (embeddings, index) sont créés UNE fois : c'est le @st.cache_resource.
+
+import { ChatOllama } from "@langchain/ollama";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { Document } from "@langchain/core/documents";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+import { RunnableSequence, RunnablePassthrough } from "@langchain/core/runnables";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+
+const DATA_DIR = "../../data"; // chemin relatif à cette page
+const KB_FILES = ["kb_compte.md", "kb_logiciel.md", "kb_materiel.md", "kb_reseau.md"];
+
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+const docsKb = await Promise.all(
+  KB_FILES.map(async (f) => new Document({
+    pageContent: await (await fetch(`${DATA_DIR}/support_kb/${f}`)).text(),
+    metadata: { source: f },
+  })),
+);
+const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 600, chunkOverlap: 80 });
+const chunks = await splitter.splitDocuments(docsKb);
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`[INDEX] ${docsKb.length} docs chargés, ${chunks.length} chunks indexés`);
+
+function getLlm(temperature = 0) {
+  // Pas mis en cache car la température change avec le curseur.
+  return new ChatOllama({ model: OLLAMA_MODEL, baseUrl: OLLAMA_HOST, temperature });
+}
+
+const fmt = (docs) =>
+  docs.map((d) => `[${d.metadata.source ?? "?"}] ${d.pageContent}`).join("\n\n");
+
+/** Construit la chaîne RAG (entrée : la question, sortie : le texte de la réponse). */
+function buildRagChain(k = 3, temperature = 0) {
+  const retriever = vectorstore.asRetriever({ k });
+  const prompt = ChatPromptTemplate.fromMessages([
+    ["system",
+     "Tu es l'assistant support technique. Réponds en français, en t'appuyant " +
+     "uniquement sur le contexte fourni. Si la réponse n'y est pas, dis-le " +
+     "honnêtement plutôt que d'inventer.\n\nContexte :\n{context}"],
+    ["human", "{question}"],
+  ]);
+  return RunnableSequence.from([
+    { context: retriever.pipe(fmt), question: new RunnablePassthrough() },
+    prompt,
+    getLlm(temperature),
+    new StringOutputParser(),
+  ]);
+}
+console.log("Backend prêt : buildRagChain(k, temperature).");
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// CELLULE 2 (fournie, À MODIFIER) — L'interface de départ
+// ============================================================
+// L'équivalent de main() dans demo_streamlit_app.py.
+// Petite fonction utilitaire pour créer un élément HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// --- L'état de la session (st.session_state) ---
+const session = { messages: [] }; // { role: "user" | "assistant", content }
+
+// --- SIDEBAR : réglages ---
+const kInput = el("input", { type: "range", min: 1, max: 6, step: 1, value: 3 });
+const tInput = el("input", { type: "range", min: 0, max: 1, step: 0.1, value: 0 });
+const kLabel = el("span", { textContent: "3" });
+const tLabel = el("span", { textContent: "0.0" });
+kInput.oninput = () => (kLabel.textContent = kInput.value);
+tInput.oninput = () => (tLabel.textContent = Number(tInput.value).toFixed(1));
+
+const sidebar = el("div", { className: "chat-ui", style: "flex:0 0 230px;display:flex;flex-direction:column;gap:12px;font-size:14px" },
+  el("strong", { textContent: "Paramètres" }),
+  el("label", {}, "Nombre de docs à récupérer (k) : ", kLabel, el("br"), kInput),
+  el("label", {}, "Température LLM : ", tLabel, el("br"), tInput),
+);
+
+// --- Zone de chat ---
+const msgs = el("div", { className: "msgs" });
+const input = el("input", { placeholder: "Pose ta question support…" });
+input.setAttribute("aria-label", "Question");
+const envoyer = el("button", { type: "submit", textContent: "Envoyer" });
+const form = el("form", {}, input, envoyer);
+
+function ajouterMessage(role, text) {
+  const div = el("div", { className: `msg ${role === "user" ? "user" : "bot"}`, textContent: text });
+  msgs.append(div);
+  msgs.scrollTop = msgs.scrollHeight;
+  return div;
+}
+
+form.onsubmit = async (ev) => {
+  ev.preventDefault(); // sinon le formulaire recharge la page
+  const question = input.value.trim();
+  if (!question) return;
+  input.value = "";
+  envoyer.disabled = true;
+
+  session.messages.push({ role: "user", content: question });
+  ajouterMessage("user", question);
+
+  const bulle = ajouterMessage("assistant", "▌");
+  try {
+    const chain = buildRagChain(Number(kInput.value), Number(tInput.value));
+    // Streaming token par token (le placeholder.markdown(full + "▌") de Streamlit)
+    let full = "";
+    for await (const chunk of await chain.stream(question)) {
+      full += chunk;
+      bulle.textContent = full + "▌";
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+    bulle.textContent = full;
+    session.messages.push({ role: "assistant", content: full });
+  } catch (e) {
+    bulle.textContent = `Erreur : ${e.message}`;
+  } finally {
+    envoyer.disabled = false;
+    input.focus();
+  }
+};
+
+const zoneChat = el("div", { className: "chat-ui", style: "flex:1 1 360px;min-width:0" },
+  el("strong", { textContent: "Conversation" }), msgs, form);
+
+// --- Mise en page : sidebar à gauche, chat à droite ---
+const app = el("div", {},
+  el("h3", { textContent: "Assistant Support Technique — 100% Local", style: "margin:0 0 10px" }),
+  el("div", { style: "display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start" }, sidebar, zoneChat),
+);
+display(app);
+console.log("Interface prête : pose une question dans le champ.");
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 1 · LangChain & LCEL (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 1 — Module 1 : Présentation de LangChain & LCEL
+
+> **Version JavaScript** de `notebooks/jour1/01_lcel_intro.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs pédagogiques
+- Comprendre **ce qu'est LangChain** et pourquoi on en a besoin pour orchestrer un LLM.
+- Découvrir le **LCEL (LangChain Expression Language)**, la "syntaxe pipe" qui assemble les briques.
+- Construire **notre toute première chaîne** : prompt → LLM local → parser de sortie.
+
+## Notre fil rouge : un Assistant Support Technique Local
+Au fil des deux jours, nous construisons un assistant qui :
+- Répond aux questions techniques en s'appuyant sur **notre documentation interne** (PDF/Markdown).
+- Transforme une description libre en **ticket structuré** (catégorie, priorité, résumé).
+- Tourne **100% en local** (Ollama + LangChain), aucune donnée n'est envoyée à l'extérieur.
+
+---
+</script>
+
+<script type="text/markdown">
+## 1.1 — Qu'est-ce que LangChain ?
+
+### Concept
+LangChain est un **framework d'orchestration** pour LLM. Il existe en Python (`langchain`) et en JavaScript/TypeScript (`langchain` + les paquets `@langchain/*` sur npm). Les deux versions partagent les mêmes concepts et presque les mêmes noms. Concrètement, LangChain propose des briques pré-construites pour :
+- Formuler des prompts dynamiques (PromptTemplate).
+- Appeler un modèle (LLM ou ChatModel).
+- Parser la sortie (OutputParser).
+- Brancher des sources de données (Documents, Retrievers, Vector Stores).
+- Donner des outils au LLM (Tools, Agents).
+
+### Analogie simple
+Pense à LangChain comme à **Zapier ou Make pour les LLM**. Tu as des briques (le LLM, ta base de données, un parser JSON), et LangChain te fournit la "tuyauterie" pour les connecter proprement.
+
+Sans LangChain, tu écris le code de tuyauterie à la main : appel `fetch`, parsing du JSON renvoyé par Ollama, gestion d'erreurs, retry... Avec LangChain, ces 80 lignes deviennent **3 lignes**.
+
+### Tips du formateur
+> **Erreur classique** : utiliser LangChain pour des cas trop simples (un seul appel LLM sans contexte). Pour ça, l'API Ollama brute suffit. LangChain prend tout son sens dès qu'il y a **une chaîne d'opérations** : prompt formaté → LLM → parsing → routage. Si tu n'as qu'une étape, tu paies le coût d'abstraction sans bénéfice.
+</script>
+
+<script type="text/markdown">
+## 1.2 — Le LCEL : LangChain Expression Language
+
+### Concept
+La façon recommandée d'assembler les briques est le **LCEL**. En Python, on l'écrit avec l'opérateur `|` ; JavaScript n'ayant pas de surcharge d'opérateur, on utilise la méthode **`.pipe()`** :
+
+```javascript
+const chain = prompt.pipe(llm).pipe(parser);
+// équivalent Python : chain = prompt | llm | parser
+```
+
+Ce qui se lit : "passe le prompt au LLM, puis sa sortie au parser".
+
+### Analogie
+C'est exactement comme une chaîne de production en usine :
+1. Le **prompt** prépare la matière première (les instructions).
+2. Le **LLM** transforme cette matière (génère la réponse).
+3. Le **parser** emballe et étiquette le résultat (extrait la donnée structurée).
+
+### Tips du formateur
+> **À retenir absolument** : tout objet LCEL implémente le protocole **Runnable**. Cela veut dire qu'ils ont tous les méthodes `invoke()`, `stream()`, `batch()`. En JavaScript, elles sont **toutes asynchrones** : elles renvoient une `Promise`, on les appelle donc avec `await`. C'est la même API partout, peu importe la complexité de la chaîne. **C'est le superpouvoir de LCEL.**
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**Ce que tu dois observer** : la liste de modèles affiche `gemma3:4b`. Si tu obtiens `Failed to fetch`, deux pistes :
+- Ollama n'est pas démarré : dans le terminal, `docker compose ps` — le service `ollama-init` doit être en `exited (0)`.
+- La page est ouverte en `file://` : elle doit être servie en `http://localhost:…` (voir le sommaire).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**Ce que tu dois observer** :
+- La première exécution est **lente** (5-15s) : Ollama charge `gemma3:4b` en mémoire la première fois.
+- Les exécutions suivantes sont rapides (1-3s) : le modèle reste chargé.
+- Le résultat est une `string` : le parser a fait son boulot.
+
+**Différences Python → JavaScript à repérer dès maintenant** :
+
+| Python | JavaScript |
+|---|---|
+| `from langchain_ollama import ChatOllama` | `import { ChatOllama } from "@langchain/ollama"` |
+| `ChatOllama(model=..., base_url=...)` | `new ChatOllama({ model: ..., baseUrl: ... })` |
+| `ChatPromptTemplate.from_messages(...)` | `ChatPromptTemplate.fromMessages(...)` |
+| `prompt \| llm \| parser` | `prompt.pipe(llm).pipe(parser)` |
+| `chain.invoke(...)` | `await chain.invoke(...)` |
+
+> **Tips formateur** : si tu fais ça en live, prépare le coup en exécutant cette cellule **avant** d'arriver à ce module. Ça évite les 15 secondes de blanc gênant.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : `stream()` affiche les mots progressivement (l'UX qu'attendent tes utilisateurs). `batch()` traite les 3 questions et te rend un tableau dans le même ordre.
+
+> **Piège JavaScript** : oublier `await` devant `chain.invoke(...)`. Tu obtiens alors `Promise { <pending> }` au lieu du texte. Toute méthode Runnable est asynchrone.
+
+## Récapitulatif Module 1
+- LangChain = orchestrateur de briques pour LLM, en Python comme en JavaScript.
+- Le LCEL assemble les briques avec `.pipe()` (le `|` de Python).
+- Toute chaîne LCEL implémente `Runnable` → mêmes méthodes (`invoke`, `stream`, `batch`) partout, toutes asynchrones.
+- Notre première chaîne : `prompt.pipe(llm).pipe(parser)`.
+
+**Module suivant** : on creuse les **PromptTemplates dynamiques** et les **OutputParsers structurés**, pour préparer le ticket de support.
+</script>
+
+</main>
+</body>
+</html>

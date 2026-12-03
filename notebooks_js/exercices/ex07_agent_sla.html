@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 07 · Agent avec tool de calcul de SLA (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 07 — Agent avec tool de calcul de SLA
+
+> **Version JavaScript** de `exercices/enonces/ex07_agent_sla.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Rappel du module 7 : JavaScript n'a ni décorateur `@tool` ni docstring — un tool se crée avec `tool(fn, { name, description, schema })`, la `description` joue le rôle de la docstring et un schéma **zod** remplace les type hints.
+
+**Module concerné :** Jour 2 — Module 7 (Agents & Tools)
+**Durée estimée :** 30 minutes
+
+## Contexte
+Tu veux qu'un assistant puisse répondre à des questions du type :
+*"Si je crée un ticket P2 maintenant, à quelle heure dois-je avoir traité ?"*
+
+Pour ça, tu vas lui donner un **tool** qui calcule l'échéance SLA.
+
+## Consigne
+
+1. Définir 3 tools avec `tool()` (`import { tool } from "@langchain/core/tools"`, schémas avec `import { z } from "zod"`) :
+   - `obtenir_heure_actuelle` (sans paramètre, `z.object({})`) : retourne la date et l'heure actuelles.
+   - `calculer_echeance_sla` (paramètre `priorite`, une chaîne) : retourne la date d'échéance selon la grille SLA.
+   - `lister_tickets_en_cours` (paramètre `categorie`, une chaîne) : retourne une liste fictive de tickets (simulation).
+2. Définir la grille SLA dans la `description` du tool :
+   - P1 : 1 heure
+   - P2 : 4 heures
+   - P3 : 1 jour ouvré
+   - P4 : 3 jours ouvrés
+3. Construire l'agent avec `createAgent` (`import { createAgent } from "langchain"`).
+   Modèle : `ChatOllama` (`@langchain/ollama`) avec `env.OLLAMA_TOOL_MODEL ?? "llama3.2:3b"` et `baseUrl: env.OLLAMA_HOST ?? "http://localhost:11434"` — `gemma3:4b` ne supporte pas les tools.
+4. Tester sur 3 questions (voir ci-dessous).
+
+> **Attention, piège JS** : `new Date().toISOString()` donne l'heure **UTC** (suffixe `Z`), pas l'heure locale comme `datetime.now()` en Python. Pour une échéance lisible, formate la date locale toi-même (`getHours()`, `getMinutes()`…).
+
+## Questions de test
+```js
+const questions = [
+  "Si je crée un ticket P1 maintenant, à quelle heure devrai-je l'avoir résolu ?",
+  "Combien de tickets de catégorie 'reseau' sont en cours ?",
+  "Pour un ticket P3 créé maintenant, donne-moi à la fois l'heure actuelle et l'échéance.",
+];
+```
+
+## Critères de réussite
+- L'agent appelle **les bons tools** dans le bon ordre.
+- `agent.stream(..., { streamMode: "values" })` (avec `for await`) permet de voir clairement l'enchaînement.
+- La 3e question doit déclencher **2 tools** dans le même appel.
+
+## Bonus
+Ajoute un tool `escalader_ticket` (paramètres `ticket_id` et `raison`) et pose la question :
+*"Le ticket TICK-12345 traîne depuis 6h, peux-tu l'escalader ?"*
+
+---
+
+*Solution disponible auprès du formateur.*
+*Ne la consulte qu'après avoir essayé !*
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 6 · Few-shot & CoT (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 2 — Module 6 : Few-shot Prompting & Chain of Thought
+
+> **Version JavaScript** de `notebooks/jour2/06_few_shot_cot.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Améliorer la qualité des sorties d'un petit modèle local grâce au **few-shot**.
+- Comprendre le **Chain of Thought (CoT)** pour faire raisonner le modèle étape par étape.
+- Renforcer notre **classifieur de tickets** du Jour 1 avec ces techniques.
+
+---
+</script>
+
+<script type="text/markdown">
+## 6.1 — Le Few-Shot Prompting
+
+### Concept
+Le few-shot consiste à **donner des exemples** au modèle dans le prompt, juste avant la vraie question. Le modèle apprend "à la volée" le format et le style attendus.
+
+```
+Exemple 1 : "Mon imprimante ne marche plus"  -> {"categorie": "materiel", "urgence": "moyenne"}
+Exemple 2 : "URGENT serveur planté"          -> {"categorie": "reseau", "urgence": "critique"}
+Question  : "Outlook bug au démarrage"       -> ?
+```
+
+### Analogie
+C'est comme former un nouveau collègue : avant de lui demander de traiter ses propres tickets, tu lui en montres 3-4 que tu as déjà traités. Il comprend immédiatement le format attendu.
+
+### Tips du formateur
+> **Combien d'exemples ?** 3 à 5 fonctionnent dans la majorité des cas. Au-delà de 8, tu satures ta fenêtre de contexte sans réel gain. **Choisis des exemples DIVERS** — pas 4 fois la même catégorie.
+
+> **Erreur classique** : mettre les exemples en plain text dans le system prompt. Avec un ChatModel, c'est moins efficace que d'utiliser le pattern `["human", exemple]` / `["ai", réponse]` qui mime un vrai dialogue d'apprentissage.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : le prompt final contient les 4 paires (human/ai) d'exemples, suivies de la vraie question. Le modèle voit le pattern et répond dans le même format.
+
+> **Python → JavaScript** : `FewShotChatMessagePromptTemplate(example_prompt=..., examples=...)` → `new FewShotChatMessagePromptTemplate({ examplePrompt, examples, inputVariables: [] })`.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : avec gemma3:4b, la version few-shot devrait :
+1. Produire un JSON **toujours valide** (vs le zero-shot qui plante parfois).
+2. Choisir des valeurs **plus stables** (mêmes labels que les exemples).
+
+> **Tips formateur** : si le zero-shot marche aussi bien, c'est que la tâche est simple et le modèle déjà aligné. Sur des tâches plus tordues (extraction d'entités spécifiques métier), l'écart few-shot vs zero-shot est énorme.
+</script>
+
+<script type="text/markdown">
+## 6.2 — Chain of Thought (CoT)
+
+### Concept
+Le **Chain of Thought** consiste à demander explicitement au LLM de **raisonner étape par étape** avant de donner sa réponse. Pour les tâches qui demandent un peu de logique (calcul, déduction, choix multi-critères), ça améliore drastiquement la précision.
+
+Phrase magique : *"Réfléchis étape par étape avant de répondre."*
+
+### Analogie
+Tu as deux candidats à un examen. L'un répond directement, l'autre écrit son raisonnement au brouillon. Le second se trompe moins. Pareil pour les LLM.
+
+### Tips du formateur
+> **Limite du CoT sur petits modèles** : un 4B-paramètres a parfois un raisonnement... bancal. Le CoT marche bien à partir de 7B. Pour fiabiliser : combine **CoT + few-shot avec exemples de raisonnement**.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : la sortie comporte un **raisonnement explicite** (3-4 utilisateurs, impact factures clients = P2/P1) avant la conclusion. C'est plus traçable, plus auditable — précieux quand un manager te demande pourquoi tel ticket a été classé P1.
+
+## Récapitulatif Module 6
+- Few-shot : 3-5 exemples diversifiés en pattern `(human, ai)`.
+- CoT : *"raisonne étape par étape"* — gain de précision sur tâches logiques.
+- Combinable : CoT + few-shot avec exemples de raisonnement = la combinaison la plus robuste.
+
+**Module suivant** : on donne des **outils** au LLM (calculatrice, fonctions JavaScript) — bienvenue chez les Agents.
+</script>
+
+</main>
+</body>
+</html>

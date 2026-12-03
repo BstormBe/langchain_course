@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 03 · Mini moteur de recherche sémantique (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 03 — Mini moteur de recherche sémantique
+
+> **Version JavaScript** de `exercices/enonces/ex03_recherche_semantique.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Les embeddings sont calculés **dans la page** par `HuggingFaceTransformersEmbeddings` (transformers.js), et la base vectorielle est un `MemoryVectorStore` à la place de Chroma, comme dans le notebook JS du Module 3. Chaque appel au modèle se fait avec `await`.
+
+**Module concerné :** Jour 1 — Module 3 (Embeddings & ChromaDB)
+**Durée estimée :** 25 minutes
+
+## Contexte
+Tu veux comparer la **recherche par mots-clés** (naïve) à la **recherche sémantique** (embeddings) sur un mini-corpus de FAQ.
+
+## Consigne
+
+1. Créer le corpus suivant en mémoire (tableau de paires `[id, texte]`).
+2. Implémenter une fonction `rechercheNaive(corpus, requete)` qui retourne les entrées contenant la requête en sous-chaîne (insensible à la casse).
+3. Indexer le même corpus dans un `MemoryVectorStore` (`@langchain/classic/vectorstores/memory`), avec les embeddings `Xenova/all-MiniLM-L6-v2` via `HuggingFaceTransformersEmbeddings` (`@langchain/community/embeddings/huggingface_transformers`).
+4. Implémenter `rechercheSemantique(vectorstore, requete, k = 3)`.
+5. Comparer les résultats des 2 fonctions sur 3 requêtes (voir ci-dessous).
+
+> **Différence avec Python** : la version Python indexe le corpus dans une collection Chroma `"faq"`. Le client JavaScript de Chroma a besoin d'un serveur Chroma à côté ; ici, le `MemoryVectorStore` garde l'index en mémoire dans la page (pas de nom de collection, pas de persistance). Attention aussi au score : son `similaritySearchWithScore` renvoie une **similarité cosinus** (plus c'est HAUT, mieux c'est), alors que Chroma renvoie une **distance** (plus c'est BAS, mieux c'est).
+
+## Données de test
+```js
+const corpus = [
+  ["FAQ-001", "Comment réinitialiser le mot de passe de ma session Windows ?"],
+  ["FAQ-002", "Mon écran ne s'allume pas, que faire ?"],
+  ["FAQ-003", "L'imprimante du couloir affiche 'erreur de bourrage'."],
+  ["FAQ-004", "Le wifi de la salle B201 est instable depuis ce matin."],
+  ["FAQ-005", "Excel plante quand j'ouvre un fichier de plus de 100 Mo."],
+  ["FAQ-006", "Comment activer l'authentification à deux facteurs (MFA) ?"],
+  ["FAQ-007", "Le câble HDMI de mon écran ne tient plus, peut-on me le remplacer ?"],
+  ["FAQ-008", "Sage X3 refuse ma connexion ce matin."],
+];
+
+const requetes = [
+  "le moniteur affiche du noir",     // mot-clé : aucun match -> sémantique : devrait trouver FAQ-002
+  "mon password ne marche plus",     // mot-clé : aucun match -> sémantique : FAQ-001
+  "l'imprimante coince",             // mot-clé : "imprimante" partiel -> sémantique : FAQ-003
+];
+```
+
+## Critères de réussite
+- Pour chaque requête, afficher les top-3 résultats des **deux méthodes** côte à côte.
+- La recherche sémantique doit trouver le bon résultat même quand la naïve échoue.
+
+## Bonus
+Calcule un score de "rappel" : pour chaque requête, vérifie si le résultat attendu est dans le top-3 — quelle méthode gagne ?
+
+---
+
+*Solution disponible auprès du formateur.*
+*Ne la consulte qu'après avoir essayé !*
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>

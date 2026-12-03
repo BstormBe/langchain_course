@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 2b · Fournisseurs LLM (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 1 — Module 2b : Un code, plusieurs fournisseurs (Ollama, Anthropic, OpenAI…)
+
+> **Version JavaScript** de `notebooks/jour1/02b_fournisseurs_llm.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Comprendre que LangChain **découple** le code applicatif du fournisseur de modèle.
+- Utiliser `initChatModel("fournisseur:modele")` (`init_chat_model` en Python) pour changer de LLM **sans toucher à la chaîne**.
+- Lire les **métadonnées d'usage** (tokens) renvoyées par chaque appel — la base du calcul de coût.
+
+> Ce module couvre le point du programme *« Connexion à des modèles via API (OpenAI, Anthropic, Ollama…) »*.
+> Les clés API sont **facultatives** : sans clé, les cellules cloud sont simplement ignorées et la formation reste 100 % locale.
+
+---
+</script>
+
+<script type="text/markdown">
+## 2b.1 — `initChatModel` : une seule fonction d'entrée
+
+### Concept
+Chaque fournisseur a sa classe (`ChatOllama`, `ChatAnthropic`, `ChatOpenAI`…), mais toutes implémentent la **même interface** `BaseChatModel` → `Runnable`. `initChatModel` (importé depuis `"langchain"`) choisit la bonne classe à partir d'une chaîne `"fournisseur:modele"` (ex. `"anthropic:claude-haiku-5-5"`) ou de l'option `modelProvider`. En JS, la fonction est **asynchrone** : `await initChatModel(...)`.
+
+> 💡 **Nom des modèles Ollama** : les tags contiennent déjà un `:` (`gemma3:4b`). Pas de souci : en JS comme en Python, seul le **premier** `:` sépare le fournisseur, donc `"ollama:gemma3:4b"` est accepté. On utilise ici la forme explicite, équivalente : `initChatModel("gemma3:4b", { modelProvider: "ollama" })`.
+
+**Analogie** : une prise électrique universelle. L'appareil (ta chaîne LCEL) ne change pas ; seul l'adaptateur change selon le pays (le fournisseur).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : `initChatModel` a construit un `ChatOllama` (en JS, il est enveloppé dans un `ConfigurableModel` qui le crée et lui délègue les appels). La chaîne `prompt.pipe(llm).pipe(parser)` est strictement celle du Module 1.
+
+> ⚠️ **Clés API dans un navigateur** : dans ces pages, les clés se saisissent dans le panneau **⚙ Réglages** (gardées seulement le temps de l'onglet, jamais écrites dans la page). Mais une clé utilisée dans une page web est **visible par quiconque utilise cette page** (outils de développement, onglet Réseau). Utilise uniquement des **clés de test** à budget limité. Une vraie application appelle le fournisseur **depuis un serveur** (Node.js, Python…), jamais depuis le navigateur — c'est pourquoi les SDK Anthropic et OpenAI exigent l'option explicite `dangerouslyAllowBrowser: true` (les intégrations LangChain.js l'activent d'office, sans rien dire).
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** :
+- `usage_metadata` est **normalisé** par LangChain : mêmes clés (`input_tokens`, `output_tokens`, `total_tokens`) quel que soit le fournisseur. (Exception à la règle camelCase : en JS aussi, ces champs s'écrivent en snake_case.)
+- Latence : le local dépend de ta machine (CPU = lent), le cloud du réseau.
+
+> **Tips formateur** : sans clé, montre la cellule en démo depuis ta machine (clé formateur) puis laisse les apprenants en local. Ne JAMAIS projeter le panneau ⚙ Réglages (ni le `.env` côté Python) quand une clé y est saisie.
+
+## 2b.2 — Local ou cloud : comment choisir ?
+
+| Critère | Local (Ollama) | Cloud (Anthropic, OpenAI…) |
+|---|---|---|
+| Confidentialité | Données restent sur la machine | Données envoyées au fournisseur (contrat, région, RGPD) |
+| Coût | Matériel + électricité, 0 € par appel | Paiement au token |
+| Qualité / raisonnement | Petits modèles (2–8B) : limités | Modèles frontière |
+| Tool calling | Selon le modèle (llama3.2 oui, gemma3 non) | Natif et fiable |
+| Latence | Dépend du GPU/CPU | Réseau + file d'attente |
+
+**Pattern pro** : rendre le modèle **configurable** (variable d'environnement) → `await initChatModel(process.env.LLM_MODEL)` côté Node.js. On développe en local, on bascule en cloud en prod (ou l'inverse) sans changer le code.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+## Récapitulatif Module 2b
+- `await initChatModel("fournisseur:modele")` = point d'entrée unique ; la chaîne LCEL ne change pas.
+- Les paquets d'intégration sont séparés : `@langchain/ollama`, `@langchain/anthropic`, `@langchain/openai`… (`langchain-ollama`, etc. en Python).
+- `msg.usage_metadata` donne les tokens consommés → base du calcul de coût (Module 11).
+- Clés API dans l'environnement du **serveur** (`.env`), jamais dans le code ni dans git — et jamais de vraie clé dans une page web.
+</script>
+
+</main>
+</body>
+</html>

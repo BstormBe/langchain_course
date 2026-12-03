@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Module 10 · Debug & limites (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Jour 2 — Module 10 : Debug, Observabilité & Limites des modèles locaux
+
+> **Version JavaScript** de `notebooks/jour2/10_debogage_limites.ipynb` : même déroulé, mêmes concepts, mais avec **LangChain.js** exécuté directement dans votre navigateur. Cliquez sur ▶ (ou **Maj+Entrée**) pour exécuter une cellule.
+
+## Objectifs
+- Maîtriser le **debug** d'une chaîne LangChain (verbose, callbacks, LangSmith).
+- Identifier les **limites** des modèles locaux : latence, hallucinations, contexte.
+- Pratiquer un **mini-audit** de notre assistant : qu'est-ce qui peut casser ?
+
+---
+</script>
+
+<script type="text/markdown">
+## 10.1 — Verbose et callbacks : voir ce qui se passe
+
+### Concept
+Une chaîne LangChain est **opaque par défaut** : tu vois la sortie finale, pas les étapes. Pour debugger :
+
+1. **Traces de debug** : en Python, `set_debug(True)` / `set_verbose(True)` activent globalement les logs intermédiaires de toutes les chaînes. **LangChain.js n'a pas cet interrupteur global** dans le navigateur (côté Node.js, la variable d'environnement `LANGCHAIN_VERBOSE=true` joue ce rôle). On passe à la place le **`ConsoleCallbackHandler`** — le traceur qu'utilise `set_debug` — dans la config de l'appel : `chain.invoke(input, { callbacks: [new ConsoleCallbackHandler()] })`. Autre option : `verbose: true` dans le constructeur d'un composant (`new ChatOllama({ ..., verbose: true })`) pour tracer ce composant seul.
+2. **Callbacks** : hooks personnalisés à chaque événement (start/end de chaîne, tool, LLM).
+3. **LangSmith** (optionnel, payant) : traces complètes en mode UI graphique.
+
+### Tips du formateur
+> **En formation locale**, les traces de debug sont ton meilleur ami. En prod, préférer un système de tracing (LangSmith, OpenTelemetry) — les logs verbose deviennent vite illisibles.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : tu vois chaque étape (`chain:RunnableSequence` → `prompt:ChatPromptTemplate` → `llm:ChatOllama` → `parser:StringOutputParser`), avec ses entrées (dont le prompt rendu), ses sorties, son timing et le contenu de la réponse. Précieux quand un truc cloche.
+
+> **Différence avec Python** : le traceur ne montre pas la requête HTTP envoyée à Ollama. Pour la voir, ouvre l'onglet **Réseau** des outils de développement du navigateur (F12) et filtre sur `api/chat` : tu y lis le JSON exact envoyé et la réponse reçue.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : le callback affiche le temps d'inférence. Sur gemma3:4b en CPU, attends-toi à 2-10s par appel selon la longueur. Sur GPU, c'est beaucoup plus rapide.
+
+> **Note JavaScript** : un handler sans `handleChatModelStart` reçoit quand même les appels de ChatModel via `handleLLMStart` (comme en Python, où `on_chat_model_start` retombe sur `on_llm_start`). Et `usage_metadata` (`input_tokens`, `output_tokens`, `total_tokens`) est l'endroit standard où LangChain range le comptage de tokens, quel que soit le fournisseur.
+
+## 10.2 — Limites des modèles locaux : 4 pièges à connaître
+
+### 1. La latence
+gemma3:4b en CPU = 5-15 tokens/seconde. Une réponse de 200 mots = 30-60s. **Critique** pour l'UX d'un chatbot. Solutions :
+- Streaming (`for await (const chunk of await chain.stream(...))`) pour donner l'impression de fluidité.
+- Plus petit modèle (`llama3.2:3b`).
+- GPU si possible.
+
+### 2. Les hallucinations
+Un petit modèle invente plus qu'un gros. En RAG, c'est moins grave si le prompt est strict ("réponds UNIQUEMENT à partir du contexte"). Garde toujours :
+- Une **instruction de honnêteté** dans le system prompt.
+- Une **stratégie de fallback** : "si la réponse n'est pas dans la KB, dis-le."
+
+### 3. La fenêtre de contexte
+gemma3 = 8192 tokens (~6000 mots). Tu peux saturer en injectant trop de chunks. Garde k=3-4 et `chunkSize` = 600-1000.
+
+### 4. Le déterminisme
+Même avec `temperature: 0`, il y a une part de variabilité (à cause des opérations flottantes parallélisées). Ne te repose pas sur des sorties **bit-identiques** entre exécutions.
+
+### Tips du formateur
+> **Production-ready check-list :**
+> - [ ] Logs structurés (JSON) avec timing et tokens.
+> - [ ] Retry avec fallback (`runnable.withFallbacks([...])`, le `RunnableWithFallbacks` de Python) sur les parsers.
+> - [ ] Cache (`SQLiteCache` ou Redis en Python ; `InMemoryCache` ou Redis en JS) pour les questions fréquentes.
+> - [ ] Tests d'éval automatiques (jeu de questions/réponses attendues).
+> - [ ] Monitoring : si la latence p95 dépasse X, alerte.
+</script>
+
+<script type="text/x-cell">
+</script>
+
+<script type="text/markdown">
+**À observer** : un score de 0/N sur une question signifie que ton RAG rate cette question. C'est un excellent point de départ pour itérer sur le chunking, le prompt ou le modèle.
+
+> **Tips formateur** : encourage les apprenants à **monter leur propre `evalSet`** dès le début d'un projet RAG. C'est trivial, mais 90% des équipes ne le font pas et naviguent à vue.
+
+## Récapitulatif Module 10 (et fin du Jour 2)
+- `ConsoleCallbackHandler` (l'équivalent JS de `set_debug(True)`) ou callbacks custom pour voir l'intérieur d'une chaîne.
+- Mesurer la latence en continu (callback custom ou LangSmith).
+- 4 limites locales : latence, hallucinations, contexte, déterminisme partiel.
+- Une mini-eval automatique vaut mieux que pas d'eval du tout.
+
+## Bilan Jour 2
+- ✅ Module 6 : Few-shot et CoT pour fiabiliser un petit modèle.
+- ✅ Module 7 : Agents et Tools — le LLM décide.
+- ✅ Module 8 : Validation de schéma (Pydantic en Python, Zod en JS) — sorties typées et fiables.
+- ✅ Module 9 : UI — l'assistant support en production locale (Streamlit en Python).
+- ✅ Module 10 : Debug, observabilité et limites.
+
+## Et après ?
+- Approfondir : **LangGraph** (workflows complexes, existe aussi en JS : `@langchain/langgraph`), **LangSmith** (observabilité prod), **ragas** (éval RAG sérieuse).
+- Mettre en prod : reverse proxy + auth + logs structurés + monitoring.
+- Élargir : multi-modal (images), agents long-running, fine-tuning local.
+
+**Bravo, tu as bouclé les 14 heures.** L'essentiel : tu as un assistant support technique 100% local, fonctionnel, debuggable, qui ne fait sortir aucune donnée sensible de ton réseau.
+</script>
+
+</main>
+</body>
+</html>

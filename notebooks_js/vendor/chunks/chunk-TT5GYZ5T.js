@@ -1,0 +1,1 @@
+import{e as l}from"./chunk-MELHMEKI.js";import{a as e}from"./chunk-OP4K5FT6.js";import{a as r}from"./chunk-GKC6DG4L.js";var a=e({Embeddings:r(()=>s,"Embeddings")}),s=class{static{r(this,"Embeddings")}caller;constructor(o){this.caller=new l(o??{})}};export{a,s as b};

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Notebooks LangChain.js</title>
+<link rel="stylesheet" href="runtime/notebook.css">
+<style>
+  .home-wrap { max-width: 980px; margin: 0 auto; padding: 32px 16px 80px; }
+  .home-wrap h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 6px; }
+  .lead { color: var(--muted); margin: 0 0 28px; max-width: 70ch; }
+  .day { margin: 28px 0 10px; font-size: 1.05rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .card {
+    display: block; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--paper); color: var(--ink); text-decoration: none;
+  }
+  .card:hover { border-color: var(--accent); }
+  .card .num { font: 12px var(--mono); color: var(--accent); }
+  .card .title { display: block; font-weight: 600; margin: 2px 0 4px; }
+  .card .what { font-size: 14px; color: var(--muted); }
+  .start { margin-top: 36px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+  .start h2 { margin: 0 0 8px; font-size: 1.15rem; }
+  .start ol { margin: 0; padding-left: 20px; }
+  .start code { font: 0.9em var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="home-wrap">
+  <h1>Notebooks LangChain.js</h1>
+  <p class="lead">Les notebooks de la formation en version JavaScript : même théorie, même fil rouge (l'Assistant Support Technique), mais avec LangChain.js exécuté directement dans le navigateur, contre votre Ollama local.</p>
+
+  <h2 class="day">Jour 1</h2>
+  <div class="grid">
+    <a class="card" href="jour1/01_lcel_intro.html"><span class="num">Module 1</span><span class="title">LangChain &amp; LCEL</span><span class="what">Première chaîne prompt → LLM → parser, stream, batch</span></a>
+    <a class="card" href="jour1/01_5_lcel.html"><span class="num">Module 1.5</span><span class="title">Maîtriser LCEL</span><span class="what">Runnables, RunnableParallel, Passthrough, Lambda, mini-RAG</span></a>
+    <a class="card" href="jour1/02_ollama_prompts_parsers.html"><span class="num">Module 2</span><span class="title">Ollama, prompts &amp; parsers</span><span class="what">Paramètres du modèle, templates, sortie JSON</span></a>
+    <a class="card" href="jour1/02b_fournisseurs_llm.html"><span class="num">Module 2b</span><span class="title">Fournisseurs de LLM</span><span class="what">initChatModel : Ollama, Anthropic, OpenAI</span></a>
+    <a class="card" href="jour1/03_embeddings_chromadb.html"><span class="num">Module 3</span><span class="title">Embeddings &amp; base vectorielle</span><span class="what">all-MiniLM-L6-v2 dans le navigateur, recherche sémantique</span></a>
+    <a class="card" href="jour1/04_rag_local.html"><span class="num">Module 4</span><span class="title">RAG local</span><span class="what">Retriever + prompt ancré + LLM sur la base de connaissances</span></a>
+    <a class="card" href="jour1/05_ingestion_pdf_md.html"><span class="num">Module 5</span><span class="title">Ingestion PDF / Markdown</span><span class="what">Loaders, découpage, métadonnées</span></a>
+  </div>
+
+  <h2 class="day">Jour 2</h2>
+  <div class="grid">
+    <a class="card" href="jour2/06_few_shot_cot.html"><span class="num">Module 6</span><span class="title">Few-shot &amp; Chain of Thought</span><span class="what">Exemples dans le prompt, raisonnement guidé</span></a>
+    <a class="card" href="jour2/07_agents_tools.html"><span class="num">Module 7</span><span class="title">Agents &amp; tools</span><span class="what">tool(), bindTools, createAgent</span></a>
+    <a class="card" href="jour2/08_pydantic_tickets.html"><span class="num">Module 8</span><span class="title">Tickets structurés</span><span class="what">Schémas zod (l'équivalent de Pydantic), sortie structurée</span></a>
+    <a class="card" href="jour2/09_streamlit_ui.html"><span class="num">Module 9</span><span class="title">Interface utilisateur</span><span class="what">Le chat RAG du fil rouge, dans la page</span></a>
+    <a class="card" href="jour2/10_debogage_limites.html"><span class="num">Module 10</span><span class="title">Débogage &amp; limites</span><span class="what">Callbacks, traces, latence</span></a>
+    <a class="card" href="jour2/11_couts_deploiement.html"><span class="num">Module 11</span><span class="title">Coûts &amp; déploiement</span><span class="what">Tokens, cache, mise en production</span></a>
+  </div>
+
+  <h2 class="day">Exercices</h2>
+  <div class="grid">
+    <a class="card" href="exercices/ex01_premier_lcel.html"><span class="num">Ex 01 · Module 1</span><span class="title">Première chaîne LCEL</span><span class="what">Reformuler une description en titre de ticket</span></a>
+    <a class="card" href="exercices/ex02_json_parser.html"><span class="num">Ex 02 · Module 2</span><span class="title">Sortie JSON structurée</span><span class="what">Extraire en JSON les infos d'un e-mail de support</span></a>
+    <a class="card" href="exercices/ex03_recherche_semantique.html"><span class="num">Ex 03 · Module 3</span><span class="title">Recherche sémantique</span><span class="what">Embeddings et similarité sur la base de connaissances</span></a>
+    <a class="card" href="exercices/ex04_premier_rag.html"><span class="num">Ex 04 · Module 4</span><span class="title">Premier RAG</span><span class="what">Répondre à partir des fiches, refuser hors base</span></a>
+    <a class="card" href="exercices/ex05_ingestion_robuste.html"><span class="num">Ex 05 · Module 5</span><span class="title">Ingestion robuste</span><span class="what">Découpage, métadonnées, pas de doublons</span></a>
+    <a class="card" href="exercices/ex06_few_shot_intention.html"><span class="num">Ex 06 · Module 6</span><span class="title">Few-shot : détecter l'intention</span><span class="what">Information, action ou panne : few-shot contre zero-shot</span></a>
+    <a class="card" href="exercices/ex07_agent_sla.html"><span class="num">Ex 07 · Module 7</span><span class="title">Agent SLA</span><span class="what">createAgent et trois outils, suivre les appels pas à pas</span></a>
+    <a class="card" href="exercices/ex08_pydantic_rapport.html"><span class="num">Ex 08 · Module 8</span><span class="title">Rapport d'incident validé</span><span class="what">Schéma zod strict, withStructuredOutput, erreurs de validation</span></a>
+    <a class="card" href="exercices/ex09_streamlit_etendu.html"><span class="num">Ex 09 · Module 9</span><span class="title">Étendre le chat RAG</span><span class="what">Bouton effacer, sources, compteur, test automatique</span></a>
+    <a class="card" href="exercices/ex10_eval_rag.html"><span class="num">Ex 10 · Module 10</span><span class="title">Évaluer le RAG</span><span class="what">Recall, hallucinations, latence, faux positifs</span></a>
+  </div>
+
+  <section class="start">
+    <h2>Démarrer</h2>
+    <ol>
+      <li>Ollama doit tourner (<code>docker compose up</code> dans <code>infrastructure/</code>, ou Ollama installé en local) avec <code>gemma3:4b</code> et <code>llama3.2:3b</code>.</li>
+      <li>Servez le dossier de travail en HTTP, depuis sa racine : <code>python -m http.server 8000</code>, puis ouvrez <code>http://localhost:8000/notebooks_js/</code>. Une page ouverte en <code>file://</code> ne peut pas lire les fichiers de données.</li>
+      <li>Dans un notebook : ▶ ou <strong>Maj+Entrée</strong> exécute une cellule ; <strong>⚙ Réglages</strong> change l'URL d'Ollama, les modèles et les clés API éventuelles.</li>
+    </ol>
+  </section>
+</div>
+</body>
+</html>

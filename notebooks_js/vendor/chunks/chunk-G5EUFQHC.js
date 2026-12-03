@@ -1,0 +1,1 @@
+import{a as o}from"./chunk-OP4K5FT6.js";import{a as e}from"./chunk-GKC6DG4L.js";var s=o({BaseDocumentLoader:e(()=>r,"BaseDocumentLoader")}),r=class{static{e(this,"BaseDocumentLoader")}};export{s as a,r as b};

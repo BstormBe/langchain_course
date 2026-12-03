@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Exercice 06 · Détection d'intention par few-shot (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Exercice 06 — Détection automatique d'intention par few-shot
+
+> **Version JavaScript** de `exercices/enonces/ex06_few_shot_intention.ipynb`. Même consigne, avec **LangChain.js** exécuté dans le navigateur. Rappel : `prompt.pipe(llm).pipe(parser)` remplace le `|` de Python, et chaque appel se fait avec `await`.
+
+**Module concerné :** Jour 2 — Module 6 (Few-shot & CoT)
+**Durée estimée :** 25 minutes
+
+## Contexte
+Avant même de classer un ticket, tu veux détecter l'**intention** de l'utilisateur : est-ce une **demande d'information**, une **demande d'action** (créer/modifier quelque chose), ou un **signalement de panne** ?
+
+## Consigne
+
+1. Construire un `FewShotChatMessagePromptTemplate` (`@langchain/core/prompts`) avec **5 exemples diversifiés** (voir liste ci-dessous).
+2. Le LLM doit retourner UN MOT parmi : `"information"`, `"action"`, `"panne"`.
+3. Tester sur 5 nouvelles phrases (différentes des exemples) et afficher la prédiction.
+
+> **Différence avec Python** : le constructeur prend un objet en camelCase et attend `inputVariables` : `new FewShotChatMessagePromptTemplate({ examplePrompt, examples, inputVariables: [] })` (liste vide, car les exemples sont figés).
+
+## Exemples à utiliser
+```js
+const exemples = [
+  { phrase: "Quelle est la procédure pour réinitialiser mon mot de passe ?", intention: "information" },
+  { phrase: "Mon imprimante du 3e étage est en panne depuis ce matin.", intention: "panne" },
+  { phrase: "Pourriez-vous créer un compte pour mon nouveau collaborateur Jean Martin ?", intention: "action" },
+  { phrase: "Comment fonctionne le MFA chez nous ?", intention: "information" },
+  { phrase: "Je voudrais demander un nouvel écran 27 pouces pour mon bureau.", intention: "action" },
+];
+```
+
+## Phrases de test
+```js
+const phrasesTest = [
+  "Le serveur de fichiers est inaccessible depuis 30 minutes.",     // attendu : panne
+  "Quels sont les horaires d'ouverture du support ?",               // attendu : information
+  "Pouvez-vous m'ajouter à la liste de diffusion 'projets-2026' ?", // attendu : action
+  "L'écran de Marie clignote toutes les 5 minutes.",                // attendu : panne
+  "Je cherche la doc sur la politique de sauvegarde des PC.",       // attendu : information
+];
+```
+
+## Critères de réussite
+- Au moins **4 prédictions sur 5** sont correctes.
+- Le code utilise bien `FewShotChatMessagePromptTemplate` (pas une string monolithique).
+
+## Bonus
+Refaire l'exo en **zero-shot** (sans exemples) et comparer la précision. Tu devrais voir une vraie différence.
+
+---
+
+*Solution disponible auprès du formateur.*
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+<script type="text/x-cell">
+// Ton code ici
+</script>
+
+</main>
+</body>
+</html>
