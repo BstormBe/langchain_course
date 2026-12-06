@@ -110,3 +110,9 @@ Pas spécifique LLM mais indispensable pour comprendre comment mettre un systèm
 ---
 
 *Cette liste est à jour en mai 2026. L'écosystème LangChain évolue rapidement — vérifie toujours les dates de publication des ressources avant de les suivre.*
+
+
+## Ajouts de la partie 2 (06/12/2026)
+- **Chunking** : `notebooks/jour2/05b_chunking_lab.ipynb` (code complet) : rejouez-le sur vos propres documents et vos propres questions. Doc : https://docs.langchain.com/oss/python/integrations/splitters
+- **LangGraph** : `notebooks/jour2/07b_langgraph.ipynb`. Doc : https://docs.langchain.com/oss/python/langgraph/overview
+- **Langfuse** : `notebooks/jour2/10b_langfuse_intro.ipynb` (code complet) et le kit d'exploration `langfuse-explorer` (Langfuse auto-hébergé avec 7 jours de traces de démonstration, 33 missions guidées ; Docker et 8 Go de RAM) : demandez-le au formateur. Doc : https://langfuse.com/docs
