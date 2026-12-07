@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 01 · Première chaîne LCEL (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 01 — Première chaîne LCEL (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex01_premier_lcel.html`. Version Python : `exercices/corrections/ex01_premier_lcel_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : imports et configuration
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+
+// env = les réglages de la page (bouton ⚙), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+console.log(`Ollama : ${OLLAMA_HOST} · modèle : ${OLLAMA_MODEL}`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : assemblage de la chaîne LCEL
+// ============================================================
+
+// Le LLM — gemma3:4b en local via Ollama
+const llm = new ChatOllama({ model: OLLAMA_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+
+// Le prompt : rôle clair + contrainte de longueur + variable {description}
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es un rédacteur de tickets support technique. Reformule la description " +
+   "de l'utilisateur en 2 phrases maximum, dans un style professionnel et concis. " +
+   "Conserve uniquement les informations utiles (problème, contexte, urgence)."],
+  ["human", "{description}"],
+]);
+
+// Le parser : on veut juste le texte
+const parser = new StringOutputParser();
+
+// La chaîne assemblée par pipe (le | de Python)
+const chain = prompt.pipe(llm).pipe(parser);
+console.log("Chaîne prête.");
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : test sur les 3 descriptions
+// ============================================================
+const descriptions = [
+  "Salut, alors mon ordi quand je l'allume ce matin il marche plus, l'écran reste noir, " +
+  "j'ai essayé d'éteindre et rallumer 3 fois rien n'y fait, je pense qu'il est mort.",
+  "Le wifi marche pas dans la salle de réunion 4, on est 5 et personne arrive à se connecter, " +
+  "j'ai redémarré mon laptop ça change rien.",
+  "Outlook me dit qu'il peut pas envoyer mes mails depuis ce matin, message d'erreur 0x800CCC0E, " +
+  "déjà arrivé y a 2 mois ça avait été un truc de DNS apparemment.",
+];
+
+// .batch() = traitement parallèle, plus rapide qu'une boucle d'invoke()
+const inputs = descriptions.map((d) => ({ description: d }));
+const results = await chain.batch(inputs);
+
+descriptions.forEach((original, i) => {
+  console.log(`AVANT : ${original.slice(0, 80)}...`);
+  console.log(`APRÈS : ${results[i]}`);
+  console.log("-".repeat(80));
+});
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : streaming sur la première description
+// ============================================================
+console.log(">>> Reformulation en streaming :");
+for await (const chunk of await chain.stream({ description: descriptions[0] })) {
+  stdout.write(chunk); // print(chunk, end="") en Python
+}
+console.log();
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- Le pattern minimal `prompt.pipe(llm).pipe(parser)` (en Python : `prompt | llm | parser`).
+- `.pipe()` n'est pas du JavaScript « magique » : c'est une méthode des Runnables LangChain, qui renvoie un nouveau Runnable.
+- Tout est asynchrone : sans `await` devant `chain.batch(...)`, on obtient une `Promise` au lieu des textes.
+- `batch()` parallélise et le code reste lisible.
+- `stream()` change radicalement l'UX perçue par l'utilisateur, sans modifier la chaîne.
+</script>
+
+</main>
+</body>
+</html>

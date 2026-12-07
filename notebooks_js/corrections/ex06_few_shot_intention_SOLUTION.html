@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 06 · Détection d'intention par few-shot (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 06 — Détection d'intention par few-shot (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex06_few_shot_intention.html`. Version Python : `exercices/corrections/ex06_few_shot_intention_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+
+> **Différence avec Python** : `FewShotChatMessagePromptTemplate` prend un objet en camelCase (`examplePrompt`, `examples`) et attend `inputVariables: []`. La normalisation Python `.strip().lower().split()[0].strip(".,!:;'\"")` n'a pas d'équivalent direct (`trim()` ne retire que les espaces) : on l'écrit une seule fois dans une fonction `normaliser`, avec une expression régulière pour la ponctuation, et on la réutilise pour le few-shot et le zero-shot.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : exemples + template
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import {
+  ChatPromptTemplate,
+  FewShotChatMessagePromptTemplate,
+} from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+
+// env = les réglages de la page (bouton ⚙), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+
+const exemples = [
+  { phrase: "Quelle est la procédure pour réinitialiser mon mot de passe ?", intention: "information" },
+  { phrase: "Mon imprimante du 3e étage est en panne depuis ce matin.", intention: "panne" },
+  { phrase: "Pourriez-vous créer un compte pour mon nouveau collaborateur Jean Martin ?", intention: "action" },
+  { phrase: "Comment fonctionne le MFA chez nous ?", intention: "information" },
+  { phrase: "Je voudrais demander un nouvel écran 27 pouces pour mon bureau.", intention: "action" },
+];
+
+const templateExemple = ChatPromptTemplate.fromMessages([
+  ["human", "{phrase}"],
+  ["ai", "{intention}"],
+]);
+
+// En JS, inputVariables est attendu : [] car les exemples sont figés.
+const fewShot = new FewShotChatMessagePromptTemplate({
+  examplePrompt: templateExemple,
+  examples: exemples,
+  inputVariables: [],
+});
+
+const promptFinal = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu classes des phrases dans 3 intentions : 'information' (l'utilisateur " +
+   "demande une info), 'action' (il demande de faire quelque chose), 'panne' " +
+   "(il signale un problème technique). Réponds UN SEUL mot, l'intention."],
+  fewShot,
+  ["human", "{phrase}"],
+]);
+
+// Pour voir ce que reçoit le modèle : system, 5 paires human/ai, puis la vraie phrase
+const messages = await promptFinal.formatMessages({ phrase: "(phrase à classer)" });
+console.log(`${messages.length} messages : ` + messages.map((m) => m.getType()).join(", "));
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : assembler la chaîne
+// ============================================================
+const llm = new ChatOllama({ model: OLLAMA_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+const chainFew = promptFinal.pipe(llm).pipe(new StringOutputParser());
+
+// Normalisation : minuscules, 1er mot, ponctuation retirée aux deux bouts
+// (= .strip().lower().split()[0].strip(".,!:;'\"") en Python)
+function normaliser(texte) {
+  const premierMot = texte.trim().toLowerCase().split(/\s+/)[0] ?? "";
+  return premierMot.replace(/^[.,!:;'"]+|[.,!:;'"]+$/g, "");
+}
+console.log(`Chaîne prête (${OLLAMA_MODEL} sur ${OLLAMA_HOST}).`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : test
+// ============================================================
+const phrasesTest = [
+  ["Le serveur de fichiers est inaccessible depuis 30 minutes.", "panne"],
+  ["Quels sont les horaires d'ouverture du support ?", "information"],
+  ["Pouvez-vous m'ajouter à la liste de diffusion 'projets-2026' ?", "action"],
+  ["L'écran de Marie clignote toutes les 5 minutes.", "panne"],
+  ["Je cherche la doc sur la politique de sauvegarde des PC.", "information"],
+];
+
+let corrects = 0;
+for (const [phrase, attendu] of phrasesTest) {
+  const pred = normaliser(await chainFew.invoke({ phrase }));
+  const ok = pred === attendu;
+  if (ok) corrects++;
+  console.log(`[${ok ? "✓" : "✗"}] '${phrase.slice(0, 50)}...' -> ${pred} (attendu: ${attendu})`);
+}
+
+console.log(`\nScore few-shot : ${corrects}/${phrasesTest.length}`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : zero-shot pour comparer
+// ============================================================
+const promptZero = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Classe la phrase dans 'information', 'action' ou 'panne'. Réponds un seul mot."],
+  ["human", "{phrase}"],
+]);
+const chainZero = promptZero.pipe(llm).pipe(new StringOutputParser());
+
+let correctsZero = 0;
+for (const [phrase, attendu] of phrasesTest) {
+  const brut = await chainZero.invoke({ phrase });
+  const pred = normaliser(brut);
+  if (pred === attendu) correctsZero++;
+  // On affiche aussi la réponse brute : c'est là qu'on voit le format dériver
+  console.log(`[${pred === attendu ? "✓" : "✗"}] ${pred} (attendu: ${attendu}) · brut : ${JSON.stringify(brut.trim().slice(0, 60))}`);
+}
+
+console.log(`\nScore ZERO-shot : ${correctsZero}/${phrasesTest.length}`);
+console.log(`Score FEW-shot  : ${corrects}/${phrasesTest.length}`);
+console.log(`\nGain few-shot : +${corrects - correctsZero} bonnes prédictions.`);
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- `FewShotChatMessagePromptTemplate` injecte les exemples sous forme de **dialogue (human/ai)**, ce qui est la forme la plus efficace pour un ChatModel.
+- 5 exemples diversifiés suffisent dans la grande majorité des cas (ordre de grandeur, pas une mesure).
+- Le few-shot ne fait pas que reformuler : il **stabilise le format** de sortie (un mot vs une phrase).
+- Sur une tâche simple, le gain peut être mince. Sur une tâche métier complexe, c'est ce qui transforme un modèle "presque utilisable" en "utilisable en prod".
+- **Piège JS** : `new FewShotChatMessagePromptTemplate({ ... })` attend `inputVariables: []`, et les clés des exemples (`phrase`, `intention`) doivent être exactement les variables de `examplePrompt`.
+- **Piège JS** : `trim()` ne retire que les espaces, contrairement à `strip(".,!:;'\"")` en Python ; sans la regex, `"panne."` ne vaut pas `"panne"` et le score chute à tort.
+</script>
+
+</main>
+</body>
+</html>

@@ -55,6 +55,31 @@ LangChain a des dizaines de loaders prêts à l'emploi. En Python, le notebook u
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Vérifier ce qu'on a dans data/
+// ============================================================
+// Python parcourt /workspace/data avec rglob("*"). Un navigateur ne peut
+// pas lister un dossier : on déclare la liste des fichiers de la KB, et
+// on vérifie que chacun est bien servi (fetch) en affichant sa taille.
+
+const DATA_DIR = "../../data"; // chemin relatif à cette page (notebooks_js/jour1/)
+const KB_FILES = [
+  "support_kb/kb_compte.md",
+  "support_kb/kb_logiciel.md",
+  "support_kb/kb_materiel.md",
+  "support_kb/kb_reseau.md",
+];
+
+console.log(`Contenu attendu de ${DATA_DIR} :`);
+for (const f of KB_FILES) {
+  const resp = await fetch(`${DATA_DIR}/${f}`);
+  if (!resp.ok) {
+    console.log(`  ${f}  (INTROUVABLE : HTTP ${resp.status})`);
+    continue;
+  }
+  const octets = (await resp.arrayBuffer()).byteLength;
+  console.log(`  ${f}  (${octets} octets)`);
+}
 </script>
 
 <script type="text/markdown">
@@ -62,6 +87,32 @@ LangChain a des dizaines de loaders prêts à l'emploi. En Python, le notebook u
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Charger tous les Markdown de la KB
+// ============================================================
+// Remplace DirectoryLoader + UnstructuredMarkdownLoader : pour chaque
+// fichier de la liste, on récupère le texte et on crée un Document
+// avec sa source en métadonnée. C'est exactement le rôle d'un loader.
+// (Différence : UnstructuredMarkdownLoader retire la syntaxe Markdown
+//  — #, **, listes ; ici on garde le Markdown brut, ce qui ne gêne
+//  pas les embeddings et garde les titres visibles pour le LLM.)
+
+import { Document } from "@langchain/core/documents";
+
+const docsMd = [];
+for (const f of KB_FILES) {
+  const pageContent = await (await fetch(`${DATA_DIR}/${f}`)).text();
+  docsMd.push(new Document({ pageContent, metadata: { source: `data/${f}` } }));
+  console.log(`  chargé : ${f}`); // notre "show_progress"
+}
+console.log(`\nDocuments Markdown chargés : ${docsMd.length}`);
+
+// Affichage du premier doc pour vérif
+if (docsMd.length) {
+  console.log("\n=== Premier doc ===");
+  console.log(`Source : ${docsMd[0].metadata.source}`);
+  console.log(`Contenu (300 premiers car.) :\n${docsMd[0].pageContent.slice(0, 300)}`);
+}
 </script>
 
 <script type="text/markdown">
@@ -73,6 +124,49 @@ La cellule se contente de **préparer le bouton** : elle se termine tout de suit
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE PDF (optionnelle) — WebPDFLoader, l'équivalent de PyPDFLoader
+// ============================================================
+import { WebPDFLoader } from "@langchain/community/document_loaders/web/pdf";
+
+// Les Documents issus du PDF (vide tant qu'aucun fichier n'est choisi)
+let docsPdf = [];
+
+const input = document.createElement("input");
+input.type = "file";
+input.accept = ".pdf";
+const sortie = document.createElement("pre"); // zone d'affichage du résultat
+
+input.addEventListener("change", async () => {
+  const fichier = input.files[0];
+  if (!fichier) return;
+  sortie.textContent = `Lecture de ${fichier.name}...`;
+  try {
+    // WebPDFLoader prend un Blob (un File en est un) ; on lui fournit pdf.js
+    // et l'URL de son "worker" (le thread qui décode le PDF).
+    const loader = new WebPDFLoader(fichier, {
+      pdfjs: async () => {
+        const p = await import("pdfjs-dist");
+        p.GlobalWorkerOptions.workerSrc =
+          "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+        return p;
+      },
+    });
+    const pages = await loader.load();
+    pages.forEach((d) => { d.metadata.source = fichier.name; });
+    docsPdf = pages;
+    sortie.textContent =
+      `PDF chargé : ${pages.length} page(s) avec du texte.\n\n` +
+      `=== Page 1 (500 premiers car.) ===\n${pages[0]?.pageContent.slice(0, 500) ?? "(aucun texte : PDF scanné ? -> OCR)"}\n\n` +
+      "Ré-exécute les cellules suivantes (chunking, indexation, RAG) pour l'intégrer.";
+  } catch (e) {
+    sortie.textContent = `Erreur de lecture du PDF : ${e.message}`;
+  }
+});
+
+const zonePdf = document.createElement("div");
+zonePdf.append(input, sortie);
+display(zonePdf);
 </script>
 
 <script type="text/markdown">
@@ -98,6 +192,29 @@ Si tu coupes brutalement au milieu d'une phrase, tu perds du sens. L'overlap (`c
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Découper en chunks avec RecursiveCharacterTextSplitter
+// ============================================================
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+
+// RecursiveCharacterTextSplitter essaie de couper aux séparateurs naturels :
+// d'abord paragraphes (\n\n), puis lignes (\n), puis phrases (.), puis mots.
+// Ça préserve la structure logique du texte.
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 600,     // ~150 mots — taille raisonnable pour gemma3:4b
+  chunkOverlap: 80,   // 80 chars de recouvrement entre chunks
+  separators: ["\n\n", "\n", ". ", " ", ""],
+});
+
+// On découpe les Markdown + les pages du PDF optionnel (vide par défaut).
+const docsSource = [...docsMd, ...docsPdf];
+const chunks = await splitter.splitDocuments(docsSource);
+console.log(`Documents avant : ${docsSource.length}`);
+console.log(`Chunks après    : ${chunks.length}`);
+console.log("\n=== Exemple de chunk ===");
+console.log(`Source : ${chunks[0].metadata.source}`);
+console.log(`Taille : ${chunks[0].pageContent.length} caractères`);
+console.log(`Contenu :\n${chunks[0].pageContent}`);
 </script>
 
 <script type="text/markdown">
@@ -105,9 +222,108 @@ Si tu coupes brutalement au milieu d'une phrase, tu perds du sens. L'overlap (`c
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Pipeline complet avec upsert (IDs stables)
+// ============================================================
+// upsert = insert si l'ID est absent, update si l'ID existe déjà.
+// C'est l'opération la plus robuste : pas de doublons, et les chunks
+// modifiés sont automatiquement mis à jour.
+//
+// En Python, on appelle collection.upsert() de ChromaDB. Le MemoryVectorStore
+// n'a pas d'upsert : on l'écrit nous-mêmes en 6 lignes (retirer les vecteurs
+// dont l'ID existe déjà, puis ajouter les nouveaux) — c'est aussi l'occasion
+// de voir ce que fait un upsert. Rappel : pas de persistance ici, l'index
+// vit dans la page (pas de PERSIST_DIR).
+
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+
+/** Hash du contenu texte → ID déterministe et unique par chunk.
+ *  Python utilise MD5 (hashlib) ; le navigateur n'offre que SHA-x via
+ *  crypto.subtle : on prend SHA-256, le principe est identique. */
+async function stableId(content) {
+  const bytes = new TextEncoder().encode(content);
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+
+// 1) IDs stables pour tous les chunks
+const chunkIds = await Promise.all(chunks.map((c) => stableId(c.pageContent)));
+
+// 2) Création de la collection (en mémoire)
+const vectorstore = new MemoryVectorStore(embeddings);
+
+/** Notre upsert : supprime les vecteurs qui ont déjà ces IDs, puis ajoute. */
+async function upsert(store, docs, ids) {
+  const aRemplacer = new Set(ids);
+  store.memoryVectors = store.memoryVectors.filter((v) => !aRemplacer.has(v.id));
+  // 3) Calcul des embeddings, puis ajout des vecteurs avec leur ID
+  const vectors = await store.embeddings.embedDocuments(docs.map((d) => d.pageContent));
+  await store.addVectors(vectors, docs.map((d, i) => new Document({ ...d, id: ids[i] })));
+}
+
+// 4) upsert → insert si nouveau, update si existant, jamais de doublon
+await upsert(vectorstore, chunks, chunkIds);
+console.log(`Upsert effectué : ${chunks.length} chunks traités (insert ou update).`);
+console.log(`Total dans le store : ${vectorstore.memoryVectors.length} chunks`);
+
+// Preuve de l'idempotence : on relance l'upsert sur les mêmes chunks
+await upsert(vectorstore, chunks, chunkIds);
+console.log(`Après un 2e upsert identique : ${vectorstore.memoryVectors.length} chunks (pas de doublon)`);
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 5 — Tester le RAG sur le vrai corpus
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+import { RunnableSequence, RunnableLambda } from "@langchain/core/runnables";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const llm = new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0 });
+
+const retriever = vectorstore.asRetriever({ k: 3 });
+
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system",
+    "Tu es l'assistant support technique de l'entreprise. Réponds en t'appuyant " +
+    "sur le contexte fourni. Si la réponse n'y figure pas, dis-le clairement.\n\n" +
+    "Contexte :\n{context}"],
+  ["human", "{question}"],
+]);
+
+function formatDocs(docs) {
+  return docs.map((d) => `[${d.metadata.source ?? "?"}]\n${d.pageContent}`).join("\n\n");
+}
+
+const rag = RunnableSequence.from([
+  {
+    context: RunnableLambda.from((x) => x.question).pipe(retriever).pipe(formatDocs),
+    question: (x) => x.question,
+  },
+  prompt,
+  llm,
+  new StringOutputParser(),
+]);
+
+// Test sur quelques questions réalistes
+const questionsTest = [
+  "Comment réinitialiser mon mot de passe ?",
+  "Mon Outlook plante au démarrage, que faire ?",
+  "Le VPN GlobalProtect ne se connecte pas, par quoi commencer ?",
+];
+
+for (const q of questionsTest) {
+  console.log(`\n>>> Q : ${q}`);
+  console.log(`R : ${await rag.invoke({ question: q })}\n${"-".repeat(60)}`);
+}
 </script>
 
 <script type="text/markdown">

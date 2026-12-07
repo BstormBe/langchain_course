@@ -71,6 +71,53 @@ Avant : tu acceptes les colis avec n'importe quelle étiquette. zod (comme Pydan
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Définir le schéma Ticket avec zod
+// ============================================================
+import { z } from "zod";
+
+// Ticket de support technique structuré.
+const Ticket = z
+  .object({
+    titre: z
+      .string()
+      .max(80)
+      .describe("Titre court du ticket (max 80 caractères)"),
+    categorie: z
+      .enum(["materiel", "logiciel", "reseau", "compte"])
+      .describe("Catégorie du problème"),
+    priorite: z
+      .enum(["P1", "P2", "P3", "P4"])
+      .describe("P1=critique, P2=haute, P3=moyenne, P4=basse"),
+    impact_utilisateurs: z
+      .number()
+      .int()
+      .min(1) // >= 1 (au moins le demandeur)
+      .describe("Nombre approximatif d'utilisateurs impactés"),
+    actions_essayees: z
+      .array(z.string())
+      .default([])
+      .describe("Liste des actions de troubleshooting déjà tentées par l'utilisateur"),
+  })
+  .describe("Ticket de support technique structuré.");
+
+// Test : on valide un ticket écrit à la main pour vérifier que le schéma est bon
+const t = Ticket.parse({
+  titre: "Outlook plante au démarrage",
+  categorie: "logiciel",
+  priorite: "P2",
+  impact_utilisateurs: 1,
+  actions_essayees: ["redémarrage PC", "réparation Office"],
+});
+console.log(JSON.stringify(t, null, 2));
+
+// Et un ticket invalide, pour voir l'erreur :
+try {
+  Ticket.parse({ ...t, priorite: "HAUTE" });
+} catch (e) {
+  console.log(`\n${e.name} attendue :`);
+  console.log(e.issues.map((i) => `  ${i.path.join(".")} : ${i.message}`).join("\n"));
+}
 </script>
 
 <script type="text/markdown">
@@ -80,6 +127,24 @@ Avant : tu acceptes les colis avec n'importe quelle étiquette. zod (comme Pydan
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — StructuredOutputParser dans une chaîne LCEL
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StructuredOutputParser } from "@langchain/core/output_parsers";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const llm = new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0 });
+
+// L'équivalent de PydanticOutputParser(pydantic_object=Ticket)
+const parser = StructuredOutputParser.fromZodSchema(Ticket);
+
+// Les format instructions sont générées AUTOMATIQUEMENT à partir du schéma zod.
+// C'est ça la magie : le LLM reçoit la doc précise du format attendu.
+console.log("=== Format instructions injectées dans le prompt ===");
+const fi = parser.getFormatInstructions();
+console.log("..." + fi.slice(fi.indexOf("Here is the JSON Schema")));
 </script>
 
 <script type="text/markdown">
@@ -87,6 +152,43 @@ Avant : tu acceptes les colis avec n'importe quelle étiquette. zod (comme Pydan
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Pipeline complet : description libre -> Ticket validé
+// ============================================================
+
+const prompt = await ChatPromptTemplate.fromMessages([
+  [
+    "system",
+    "Tu es l'analyste support qui transforme une description libre en ticket " +
+      "structuré. Réponds UNIQUEMENT avec le JSON valide.\n\n" +
+      "{format_instructions}",
+  ],
+  ["human", "Description : {description}"],
+]).partial({ format_instructions: parser.getFormatInstructions() });
+
+const chain = prompt.pipe(llm).pipe(parser);
+
+// Test sur 2 cas représentatifs
+const descriptions = [
+  "Hello, depuis ce matin l'application de paie est inaccessible pour toute " +
+    "l'équipe RH (8 personnes). On a redémarré le poste, vidé le cache navigateur, " +
+    "rien n'y fait. C'est urgent, on doit valider la paie ce soir.",
+
+  "Bonjour, je voudrais qu'on m'envoie un nouveau câble HDMI pour mon écran " +
+    "secondaire au bureau. Pas urgent, dans la semaine c'est bon.",
+];
+
+for (const desc of descriptions) {
+  console.log(`\n>>> Description : ${desc.slice(0, 80)}...`);
+  try {
+    const ticket = await chain.invoke({ description: desc });
+    console.log(`  Type JS : ${typeof ticket} (objet simple, déjà validé par zod)`);
+    console.log("  Ticket validé :");
+    console.log(JSON.stringify(ticket, null, 2));
+  } catch (e) {
+    console.log(`  ERREUR : ${e.message}`);
+  }
+}
 </script>
 
 <script type="text/markdown">
@@ -99,6 +201,28 @@ Avant : tu acceptes les colis avec n'importe quelle étiquette. zod (comme Pydan
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Alternative moderne : withStructuredOutput
+// ============================================================
+// withStructuredOutput : le modèle produit directement un objet validé par zod.
+// ChatOllama utilise par défaut la méthode "jsonSchema" (sortie contrainte
+// par le schéma, côté Ollama). Avec { method: "functionCalling" } il faut un
+// modèle tool-capable (llama3.2, qwen3...) — gemma3 ne l'est PAS.
+
+const llmStruct = llm.withStructuredOutput(Ticket);
+
+const promptSimple = ChatPromptTemplate.fromMessages([
+  ["system", "Tu es l'analyste support. Transforme la description en ticket."],
+  ["human", "{description}"],
+]);
+
+const chainStruct = promptSimple.pipe(llmStruct);
+
+const ticket = await chainStruct.invoke({
+  description: descriptions[0],
+});
+console.log(`Type : ${typeof ticket} — valide ? ${Ticket.safeParse(ticket).success}`);
+console.log(JSON.stringify(ticket, null, 2));
 </script>
 
 <script type="text/markdown">

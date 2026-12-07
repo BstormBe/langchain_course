@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 10 · Harnais d'éval du RAG (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 10 — Harnais d'éval automatique du RAG (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex10_eval_rag.html`. Version Python : `exercices/corrections/ex10_eval_rag_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+
+> **Différence avec Python** : la version Python recharge l'index Chroma persisté au Module 5 (`data/chroma_db_v2`). En JS, le `MemoryVectorStore` vit dans la page et disparaît au rechargement : l'étape 1 **reconstruit** donc le même index (mêmes fichiers, même découpage 600 / 80, même modèle d'embeddings). C'est le code fourni dans l'énoncé. Le bonus ne peut pas écrire dans `data/` : le JSON horodaté est proposé en **téléchargement**.
+>
+> **Score différent de Python** : le rejeu Python du 29/11 donne un recall moyen de 1,00 et 0 % d'hallucination. Le rejeu JS (même modèle `gemma3:4b`, même prompt, même jeu) donne un recall moyen de **0,75** et **25 %** d'hallucination. On affiche le résultat réel : l'explication est sous l'étape 3. C'est justement à ça que sert un harnais d'éval.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : recharger le RAG (index reconstruit, créé au Module 5)
+// ============================================================
+// En Python, on recharge l'index Chroma persisté (data/chroma_db_v2).
+// Ici, le MemoryVectorStore est perdu au rechargement de la page :
+// on le reconstruit (chargement des .md, découpage, embeddings).
+
+import { Document } from "@langchain/core/documents";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+
+const DATA_DIR = "../../data"; // chemin relatif à cette page
+const KB_FILES = [
+  "support_kb/kb_compte.md",
+  "support_kb/kb_logiciel.md",
+  "support_kb/kb_materiel.md",
+  "support_kb/kb_reseau.md",
+];
+
+// 1) Chargement des Markdown (l'équivalent de DirectoryLoader)
+const docsKb = [];
+for (const f of KB_FILES) {
+  const pageContent = await (await fetch(`${DATA_DIR}/${f}`)).text();
+  docsKb.push(new Document({ pageContent, metadata: { source: `data/${f}` } }));
+}
+
+// 2) Découpage : mêmes réglages qu'au Module 5
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 600,
+  chunkOverlap: 80,
+  separators: ["\n\n", "\n", ". ", " ", ""],
+});
+const chunks = await splitter.splitDocuments(docsKb);
+
+// 3) Embeddings (même modèle qu'à l'indexation, sinon mismatch) + index en mémoire
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`Index chargé : ${vectorstore.memoryVectors.length} chunks.`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 (suite) : retriever + prompt + chaîne RAG
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+import { RunnableSequence, RunnablePassthrough } from "@langchain/core/runnables";
+
+// env = les réglages de la page (bouton ⚙), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+
+const retriever = vectorstore.asRetriever({ k: 3 });
+const llm = new ChatOllama({ model: OLLAMA_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Réponds à la question en t'appuyant sur le contexte. Si la réponse n'y est pas, " +
+   "réponds exactement : 'Je n'ai pas cette information dans la documentation interne.'\n\n" +
+   "Contexte :\n{context}"],
+  ["human", "{question}"],
+]);
+
+function fmt(docs) {
+  return docs.map((d) => d.pageContent).join("\n\n");
+}
+
+// En Python : {"context": (lambda x: x) | retriever | fmt, "question": (lambda x: x)} | prompt | llm | parser
+// L'objet { context, question } devient un RunnableMap : les deux branches reçoivent la question (une chaîne).
+const rag = RunnableSequence.from([
+  { context: retriever.pipe(fmt), question: new RunnablePassthrough() },
+  prompt,
+  llm,
+  new StringOutputParser(),
+]);
+console.log(`Chaîne RAG prête (modèle : ${OLLAMA_MODEL}, k = 3).`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : jeu d'éval
+// ============================================================
+const evalSet = [
+  {
+    question: "Comment réinitialiser mon mot de passe ?",
+    motsClesAttendus: ["portail", "self-service"],
+    motsClesInterdits: ["account.microsoft.com", "google.com"],
+  },
+  {
+    question: "Que faire si Outlook plante au démarrage ?",
+    motsClesAttendus: ["profil", "panneau"],
+    motsClesInterdits: [],
+  },
+  {
+    question: "Quelle est la procédure VPN ?",
+    motsClesAttendus: ["GlobalProtect", "vpn.entreprise.local"],
+    motsClesInterdits: ["NordVPN", "ExpressVPN"],
+  },
+  {
+    question: "Où acheter du papier toilette ?",
+    motsClesAttendus: ["pas cette information", "documentation interne"], // la phrase de refus imposée
+    motsClesInterdits: ["Carrefour", "Amazon"],
+  },
+];
+console.log(`${evalSet.length} questions dans le jeu d'éval.`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : exécution + métriques
+// ============================================================
+const results = [];
+for (const item of evalSet) {
+  const t0 = performance.now(); // l'équivalent de time.perf_counter(), en ms
+  const reponse = await rag.invoke(item.question);
+  const t1 = performance.now();
+  const repLower = reponse.toLowerCase();
+
+  const trouves = item.motsClesAttendus.filter((m) => repLower.includes(m.toLowerCase()));
+  const recall = item.motsClesAttendus.length ? trouves.length / item.motsClesAttendus.length : 1.0;
+
+  const halluc = item.motsClesInterdits.some((m) => repLower.includes(m.toLowerCase()));
+
+  results.push({
+    question: item.question,
+    recall,
+    hallucination: Number(halluc),
+    temps_s: Number(((t1 - t0) / 1000).toFixed(2)),
+    reponse_courte: reponse.slice(0, 120).replaceAll("\n", " ") + (reponse.length > 120 ? "…" : ""),
+  });
+}
+
+// Affichage propre
+console.log(`${"Question".padEnd(45)} ${"Recall".padEnd(8)} ${"Halluc".padEnd(8)} ${"Temps(s)".padEnd(10)}`);
+console.log("-".repeat(95));
+for (const r of results) {
+  console.log(
+    `${r.question.slice(0, 43).padEnd(45)} ${r.recall.toFixed(2).padEnd(8)} ` +
+    `${String(r.hallucination).padEnd(8)} ${String(r.temps_s).padEnd(10)}`,
+  );
+}
+
+// Score global
+const n = results.length;
+const recallMoy = results.reduce((s, r) => s + r.recall, 0) / n;
+const hallucTaux = results.reduce((s, r) => s + r.hallucination, 0) / n;
+console.log("\n=== SCORE GLOBAL ===");
+console.log(`Recall moyen     : ${recallMoy.toFixed(2)}  (1.0 = parfait)`);
+console.log(`Taux hallucinations : ${(hallucTaux * 100).toFixed(2)}%`);
+
+// Pour comprendre un recall < 1 : relire les réponses
+console.log("\n=== Réponses (120 premiers caractères) ===");
+for (const r of results) console.log(`- ${r.question}\n  ${r.reponse_courte}`);
+</script>
+
+<script type="text/markdown">
+**À observer** (rejeu JS : recall moyen 0,75, 25 % d'hallucination ; Python : 1,00 et 0 %). Les sorties varient d'une exécution à l'autre ; relis les réponses avant de conclure :
+- **Mot de passe** et **papier toilette** : 1,00. La phrase de refus imposée est reprise mot pour mot, le mot-clé « pas cette information » la détecte.
+- **Outlook** (0,50) : la réponse repart de l'étape 7 de la procédure (« Redémarrer Outlook… »). Avec le découpage 600 / 80, la procédure est coupée en deux chunks et la réponse s'appuie sur la fin ; l'étape « Panneau de configuration », dans le chunk précédent, n'y figure pas. Raté du **retriever** (ou du découpage), pas du LLM.
+- **VPN** (0,50 et hallucination = 1) : la réponse résume la section « Échec de connexion VPN — Diagnostic », au lieu de la première installation où figure `vpn.entreprise.local`. Et cette section dit elle-même *« désactiver tout autre VPN actif (NordVPN, ExpressVPN, etc.) »* : le mot-clé interdit apparaît, mais ce n'est **pas** une hallucination. C'est un **faux positif** de l'éval par mots-clés.
+
+Deux leçons pour le groupe : (1) le modèle d'embeddings `Xenova/all-MiniLM-L6-v2` (surtout entraîné en anglais) ne classe pas les chunks exactement comme la version Python, et une petite différence de retrieval change le score ; (2) un mot-clé interdit doit être absent de la base, sinon l'éval accuse le RAG à tort. Pistes : remplacer « NordVPN » par un mot vraiment hors base, poser une question plus précise (« Quel portail saisir dans GlobalProtect ? »), augmenter `k`, ou passer à un juge LLM.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : sauvegarde JSON horodatée
+// ============================================================
+// Le navigateur ne peut pas écrire dans data/ (en Python : open(..., "w")).
+// On construit le JSON, puis on le propose en téléchargement.
+const now = new Date();
+const p2 = (x) => String(x).padStart(2, "0");
+const dateLocale = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`;
+
+const output = {
+  timestamp: `${dateLocale}T${p2(now.getHours())}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`,
+  modele_llm: OLLAMA_MODEL,
+  modele_embeddings: "all-MiniLM-L6-v2",
+  score_global: {
+    recall_moyen: Number(recallMoy.toFixed(3)),
+    taux_hallucinations: Number(hallucTaux.toFixed(3)),
+    nb_questions: n,
+  },
+  details: results,
+};
+
+const filename = `eval_${dateLocale}_${p2(now.getHours())}h${p2(now.getMinutes())}.json`;
+const blob = new Blob([JSON.stringify(output, null, 2)], { type: "application/json" });
+const lien = document.createElement("a");
+lien.href = URL.createObjectURL(blob);
+lien.download = filename;
+lien.textContent = `⬇ Télécharger ${filename}`;
+display(lien);
+console.log(`Eval prête à sauvegarder : ${filename}`);
+console.log(`score_global = ${JSON.stringify(output.score_global)}`);
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- Une éval simple par **mots-clés attendus / interdits** est **infiniment** mieux que pas d'éval.
+- Les métriques minimales : **recall**, **taux d'hallucination**, **latence**.
+- Sauvegarder les résultats horodatés permet de comparer dans le temps (régression entre 2 versions).
+- Un score se **lit avec les réponses** : un mot-clé interdit présent dans la base elle-même produit un faux positif (cas du VPN ici).
+- Pour une éval sérieuse en prod : `ragas`, `deepeval`, ou un LLM-as-judge (un LLM plus gros qui évalue les réponses du LLM principal).
+
+**Pièges propres au JS**
+- `rag.invoke()` renvoie une `Promise` : sans `await`, `reponse.toLowerCase` n'existe pas et la boucle plante.
+- `performance.now()` renvoie des **millisecondes** (`time.perf_counter()` renvoie des secondes) : diviser par 1000.
+- `includes` est sensible à la casse, comme `in` en Python : `toLowerCase()` des deux côtés.
+- Pas de `ZeroDivisionError` en JS : `0 / 0` donne `NaN`, qui contamine silencieusement la moyenne. Le test « liste vide → recall 1 » reste indispensable.
+- `Number(halluc)` joue le rôle de `int(halluc)` : on additionne des 0/1 pour le taux, pas des booléens.
+- Pas de persistance : l'index en mémoire est reconstruit à chaque chargement de page, et le JSON se télécharge au lieu de s'écrire dans `data/`.
+</script>
+
+</main>
+</body>
+</html>

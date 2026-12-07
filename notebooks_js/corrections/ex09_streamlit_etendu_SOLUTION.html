@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 09 · Étendre l'app de chat (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 09 — Étendre l'app Streamlit (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex09_streamlit_etendu.html`. Version Python : `exercices/corrections/ex09_streamlit_etendu_SOLUTION.py`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+
+> **Différence avec Python** : Streamlit n'existe pas en JavaScript. Comme au notebook `jour2/09_streamlit_ui.html`, l'application est construite **dans la page** avec quelques éléments DOM, affichés par `display(element)`. Correspondances :
+>
+> | Streamlit (Python) | Cette page (JavaScript) |
+> |---|---|
+> | `@st.cache_resource` (embeddings, vectorstore) | des `const` de premier niveau, initialisées **une fois** à l'étape 1 |
+> | `st.session_state.messages`, `st.session_state.nb_questions` | un objet d'état `session = { messages, nbQuestions }` qui vit tant que la page est ouverte |
+> | `st.sidebar` (sliders, bouton, `st.metric`) | un panneau latéral `<div>` avec des `<input type="range">`, un `<select>`, un `<button>` et un compteur |
+> | `st.chat_input` / `st.chat_message` | un `<form>` + des bulles `<div class="msg">` |
+> | `st.expander("Sources utilisées…")` | un `<details>` / `<summary>` (dépliable natif du HTML) |
+> | `st.spinner` + `placeholder.markdown(full + "▌")` | la bulle de réponse mise à jour à chaque token de `chain.stream()` |
+> | `st.rerun()` après « Effacer » | on vide l'état **et** le DOM ; rien n'est ré-exécuté |
+>
+> **Le bug du compteur n'existe pas ici.** En Streamlit, la sidebar est dessinée *avant* le traitement de la question : un `st.metric` posé dans la sidebar affiche donc une question de retard (d'où la place réservée avec `st.empty()` et remplie en fin de script). Une page JS ne se ré-exécute pas : on incrémente `session.nbQuestions` puis on met à jour l'affichage **juste après**, dans le même gestionnaire d'événement.
+>
+> **L'index** : Chroma persistant (`/workspace/data/chroma_db_demo`) n'existe pas dans le navigateur ; l'index est reconstruit en mémoire (`MemoryVectorStore`) à l'ouverture de la page. La colonne « ticket » de l'app de départ n'est pas reprise, comme dans la solution Python.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : imports, configuration et index (le "cache_resource")
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { Document } from "@langchain/core/documents";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+
+// env = les réglages de la page (bouton ⚙), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+
+const DATA_DIR = "../../data"; // chemin relatif à cette page
+const KB_FILES = ["kb_compte.md", "kb_logiciel.md", "kb_materiel.md", "kb_reseau.md"];
+
+// Setup lourd fait UNE seule fois : c'est le rôle de @st.cache_resource en Streamlit.
+// 1ère exécution : téléchargement du modèle d'embeddings, puis cache navigateur.
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+const docsKb = await Promise.all(
+  KB_FILES.map(async (f) => new Document({
+    pageContent: await (await fetch(`${DATA_DIR}/support_kb/${f}`)).text(),
+    metadata: { source: f },
+  })),
+);
+const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 600, chunkOverlap: 80 });
+const chunks = await splitter.splitDocuments(docsKb);
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`[INDEX] ${docsKb.length} docs chargés, ${chunks.length} chunks indexés`);
+console.log(`Ollama : ${OLLAMA_HOST} · modèle par défaut : ${OLLAMA_MODEL}`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : le backend qui renvoie la réponse ET les sources
+// ============================================================
+// Comme dans la solution Python, on appelle le retriever séparément :
+// on garde ainsi les documents réellement injectés dans le contexte,
+// pour pouvoir les afficher dans l'interface (pas un mock).
+
+function getLlm(model, temperature) {
+  // Pas de cache : le modèle et la température changent avec les réglages.
+  return new ChatOllama({ model, baseUrl: OLLAMA_HOST, temperature });
+}
+
+const promptRag = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es l'assistant support. Réponds en français en t'appuyant sur le contexte. " +
+   "Si ce n'est pas dedans, dis-le.\n\nContexte :\n{context}"],
+  ["human", "{question}"],
+]);
+
+/**
+ * Renvoie { reponse, sources }.
+ * onToken (facultatif) reçoit le texte partiel à chaque token : c'est ce qui
+ * permet le streaming dans l'interface.
+ */
+async function answerWithSources(question, { k = 3, temperature = 0, model = OLLAMA_MODEL, onToken } = {}) {
+  // 1) Les sources : le même retriever que celui qui alimente le contexte
+  const sources = await vectorstore.asRetriever({ k }).invoke(question);
+  const context = sources
+    .map((d) => `[${d.metadata.source ?? "?"}] ${d.pageContent}`)
+    .join("\n\n");
+
+  // 2) La génération, en streaming
+  const chain = promptRag.pipe(getLlm(model, temperature)).pipe(new StringOutputParser());
+  let reponse = "";
+  for await (const chunk of await chain.stream({ context, question })) {
+    reponse += chunk;
+    onToken?.(reponse);
+  }
+  return { reponse, sources };
+}
+
+// Test du backend AVANT de le brancher sur l'UI (bonne pratique du Module 9)
+const essai = await answerWithSources("Comment réinitialiser mon mot de passe ?");
+console.log(essai.reponse);
+console.log("Sources :", essai.sources.map((d) => d.metadata.source).join(", "));
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : l'interface étendue
+// ============================================================
+// Petite fonction utilitaire pour créer un élément HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// --- L'état de la session (st.session_state) ---
+// enCours : la promesse de la question en cours (utile au test automatique)
+const session = { messages: [], nbQuestions: 0, enCours: null };
+
+// --- SIDEBAR : réglages ---
+const kInput = el("input", { type: "range", min: 1, max: 6, step: 1, value: 3 });
+const tInput = el("input", { type: "range", min: 0, max: 1, step: 0.1, value: 0 });
+const kLabel = el("span", { textContent: "3" });
+const tLabel = el("span", { textContent: "0.0" });
+kInput.oninput = () => (kLabel.textContent = kInput.value);
+tInput.oninput = () => (tLabel.textContent = Number(tInput.value).toFixed(1));
+
+// BONUS : sélecteur de modèle, rempli avec les modèles présents dans Ollama
+const modelSelect = el("select", { style: "width:100%;font:inherit;padding:4px" });
+let modelesDispo = [OLLAMA_MODEL];
+try {
+  const r = await fetch(`${OLLAMA_HOST.replace(/\/$/, "")}/api/tags`, { signal: AbortSignal.timeout(4000) });
+  const noms = (await r.json()).models.map((m) => m.name).filter((n) => !/embed/i.test(n));
+  modelesDispo = [...new Set([OLLAMA_MODEL, ...noms])];
+} catch {
+  // Ollama injoignable : on garde le modèle par défaut
+}
+for (const m of modelesDispo) modelSelect.append(el("option", { value: m, textContent: m }));
+modelSelect.value = OLLAMA_MODEL;
+
+// AJOUT 3 : le compteur de questions (st.metric)
+const compteurValeur = el("div", { textContent: "0", style: "font-size:32px;font-weight:600;line-height:1.1" });
+compteurValeur.dataset.testid = "compteur";
+function majCompteur() {
+  compteurValeur.textContent = String(session.nbQuestions);
+}
+
+// AJOUT 1 : le bouton "Effacer la conversation"
+const boutonEffacer = el("button", { type: "button", textContent: "Effacer la conversation", style: "width:100%" });
+
+const sidebar = el("div", { className: "chat-ui", style: "flex:0 0 230px;display:flex;flex-direction:column;gap:12px;font-size:14px" },
+  el("strong", { textContent: "Paramètres" }),
+  el("label", {}, "k (nb docs récupérés) : ", kLabel, el("br"), kInput),
+  el("label", {}, "Température LLM : ", tLabel, el("br"), tInput),
+  el("label", {}, "Modèle (bonus) :", el("br"), modelSelect),
+  el("hr", { style: "width:100%;border:0;border-top:1px solid var(--line)" }),
+  el("div", {}, el("div", { textContent: "Questions posées", style: "font-size:13px;opacity:.75" }), compteurValeur),
+  boutonEffacer,
+);
+
+// --- Zone de chat ---
+const msgs = el("div", { className: "msgs" });
+const input = el("input", { placeholder: "Pose ta question support…" });
+input.setAttribute("aria-label", "Question");
+const envoyer = el("button", { type: "submit", textContent: "Envoyer" });
+const form = el("form", {}, input, envoyer);
+
+function ajouterMessage(role, text) {
+  const div = el("div", { className: `msg ${role === "user" ? "user" : "bot"}`, textContent: text });
+  msgs.append(div);
+  msgs.scrollTop = msgs.scrollHeight;
+  return div;
+}
+
+// AJOUT 2 : les sources dans un dépliable (st.expander -> <details>)
+function blocSources(sources) {
+  const details = el("details", { className: "sources", style: "margin-top:8px;white-space:normal;font-size:13px" },
+    el("summary", { textContent: `Sources utilisées (${sources.length} docs)`, style: "cursor:pointer" }));
+  sources.forEach((src, i) => {
+    details.append(
+      el("div", { style: "margin-top:6px" }, el("strong", { textContent: `[${i + 1}] ${src.source}` })),
+      el("div", { textContent: src.content, style: "font-size:12px;opacity:.75" }),
+    );
+  });
+  return details;
+}
+
+async function poserQuestion(question) {
+  // Incrément du compteur PUIS affichage immédiat : pas de question de retard
+  session.nbQuestions += 1;
+  majCompteur();
+
+  session.messages.push({ role: "user", content: question });
+  ajouterMessage("user", question);
+
+  const bulle = ajouterMessage("assistant", "Recherche dans la KB et génération de la réponse…");
+  try {
+    const { reponse, sources } = await answerWithSources(question, {
+      k: Number(kInput.value),
+      temperature: Number(tInput.value),
+      model: modelSelect.value,
+      onToken: (partiel) => {
+        bulle.textContent = partiel + "▌"; // le placeholder.markdown(full + "▌") de Streamlit
+        msgs.scrollTop = msgs.scrollHeight;
+      },
+    });
+    bulle.textContent = reponse;
+    // Sources "sérialisables" : nom du fichier + extrait de 200 caractères
+    const sourcesAffichees = sources.map((d) => ({
+      source: d.metadata.source ?? "?",
+      content: d.pageContent.slice(0, 200) + "…",
+    }));
+    bulle.append(blocSources(sourcesAffichees));
+    session.messages.push({ role: "assistant", content: reponse, sources: sourcesAffichees });
+  } catch (e) {
+    bulle.textContent = `Erreur : ${e.message}`;
+  }
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+form.onsubmit = async (ev) => {
+  ev.preventDefault();
+  const question = input.value.trim();
+  if (!question) return;
+  input.value = "";
+  envoyer.disabled = true;
+  boutonEffacer.disabled = true; // on n'efface pas pendant une génération
+  session.enCours = poserQuestion(question);
+  await session.enCours;
+  envoyer.disabled = false;
+  boutonEffacer.disabled = false;
+  input.focus();
+};
+
+boutonEffacer.onclick = () => {
+  // En Streamlit : on vide session_state puis st.rerun() redessine tout.
+  // Ici : on vide l'état ET le DOM, rien n'est ré-exécuté.
+  session.messages = [];
+  session.nbQuestions = 0;
+  msgs.replaceChildren();
+  majCompteur();
+};
+
+const zoneChat = el("div", { className: "chat-ui", style: "flex:1 1 360px;min-width:0" },
+  el("strong", { textContent: "Conversation" }), msgs, form);
+
+// --- Mise en page : sidebar à gauche, chat à droite ---
+const app = el("div", {},
+  el("h3", { textContent: "Assistant Support Technique — Local + Étendu", style: "margin:0 0 10px" }),
+  el("div", { style: "display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start" }, sidebar, zoneChat),
+);
+display(app);
+console.log(`Interface prête (${modelesDispo.length} modèle(s) proposé(s)) : pose une question dans le champ.`);
+</script>
+
+<script type="text/markdown">
+## Test automatique de l'interface
+
+L'équivalent de `tools/test_ex09_streamlit.py` (Streamlit `AppTest`) : on pilote l'interface **comme un utilisateur** (on remplit le champ, on soumet le formulaire, on clique sur le bouton), puis on vérifie ce qui est affiché. Les réponses s'affichent en direct dans l'interface ci-dessus.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Test 1 : 2 questions par l'UI -> compteur, historique, sources
+// ============================================================
+function verifier(condition, message) {
+  if (!condition) throw new Error(`ÉCHEC : ${message}`);
+  console.log(`OK  ${message}`);
+}
+
+async function poserParUI(question) {
+  input.value = question;
+  form.requestSubmit();   // comme un appui sur Entrée
+  await session.enCours;  // attend la fin de la réponse
+}
+
+verifier(compteurValeur.textContent === "0", "rendu initial : compteur = 0");
+
+await poserParUI("Comment activer le MFA ?");
+verifier(compteurValeur.textContent === "1", "compteur après 1 question = 1 (pas de retard)");
+
+await poserParUI("Que faire si l'imprimante affiche des pages blanches ?");
+verifier(compteurValeur.textContent === "2", "compteur après 2 questions = 2");
+
+verifier(session.messages.length === 4, "historique : 4 messages dans l'état (2 user + 2 assistant)");
+verifier(msgs.querySelectorAll(".msg").length === 4, "historique : 4 bulles affichées");
+
+const blocs = msgs.querySelectorAll("details.sources");
+verifier(blocs.length === 2, "un dépliable de sources sous chaque réponse");
+const nomsKb = new Set(KB_FILES);
+for (const [i, bloc] of [...blocs].entries()) {
+  const titres = [...bloc.querySelectorAll("strong")].map((s) => s.textContent);
+  verifier(titres.length === Number(kInput.value) && titres.every((t) => nomsKb.has(t.replace(/^\[\d+\] /, ""))),
+    `réponse ${i + 1} : ${titres.length} sources réelles de la KB (${titres.join(" ; ")})`);
+}
+const reponses = session.messages.filter((m) => m.role === "assistant");
+verifier(reponses.every((m) => m.content.length > 20 && !m.content.startsWith("Erreur")), "les 2 réponses sont non vides");
+console.log("\nRéponse 2 :", reponses[1].content.slice(0, 300));
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Test 2 : le bouton "Effacer la conversation"
+// ============================================================
+boutonEffacer.click();
+verifier(compteurValeur.textContent === "0", "après Effacer : compteur = 0");
+verifier(session.messages.length === 0, "après Effacer : état vide");
+verifier(msgs.children.length === 0, "après Effacer : plus aucune bulle affichée");
+console.log("\nTous les tests de l'interface sont passés.");
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- **Afficher les sources réellement utilisées** : on appelle le retriever soi-même et on passe ses documents au prompt. Ce sont donc exactement ceux que le LLM a lus, et on peut les montrer (`<details>`, l'équivalent de `st.expander`).
+- **Le compteur se met à jour après l'incrément**, dans le même gestionnaire d'événement. En Streamlit, l'ordre d'exécution du script (sidebar dessinée avant le traitement) crée le décalage d'une question ; en JS, on décide soi-même quand redessiner.
+- **Effacer = vider l'état et l'affichage.** Streamlit redessine tout à partir de `session_state` (`st.rerun()`) ; en JS, l'état (`session`) et le DOM sont deux choses distinctes : oublier l'une des deux laisse une interface incohérente.
+- **Setup lourd une seule fois** : embeddings et index sont créés à l'étape 1, jamais dans un gestionnaire de clic (l'équivalent de `@st.cache_resource`). Le LLM, lui, est recréé à chaque question car modèle et température changent.
+
+**Pièges propres au JS**
+- Sans `ev.preventDefault()` dans `onsubmit`, le formulaire recharge la page et tout l'état est perdu.
+- Désactiver les boutons pendant la génération : deux soumissions rapides lanceraient deux réponses en parallèle dans le même fil de discussion.
+- `textContent` (et non `innerHTML`) pour afficher la réponse du LLM et les extraits de la KB : on n'injecte jamais du texte généré comme du HTML.
+- Une UI se teste aussi : piloter le DOM (`input.value`, `form.requestSubmit()`, `button.click()`) puis vérifier l'affichage, comme `AppTest` le fait pour Streamlit.
+</script>
+
+</main>
+</body>
+</html>

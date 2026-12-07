@@ -48,6 +48,30 @@ C'est un **modèle de courrier** dans Word : le squelette est figé (« Cher [No
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — PromptTemplate vs ChatPromptTemplate
+// ============================================================
+
+import { PromptTemplate, ChatPromptTemplate } from "@langchain/core/prompts";
+
+// --- PromptTemplate : pour un LLM "completion" classique (un seul message) ---
+const promptSimple = PromptTemplate.fromTemplate(
+  "Résume en une phrase : {texte}"
+);
+// En JS, format() est asynchrone : await obligatoire
+console.log(await promptSimple.format({ texte: "LangChain est un framework d'orchestration LLM." }));
+console.log("---");
+
+// --- ChatPromptTemplate : pour un ChatModel (multi-messages : system + human + ai) ---
+const promptChat = ChatPromptTemplate.fromMessages([
+  ["system", "Tu es un expert support technique, ton ton est professionnel et précis."],
+  ["human", "Question utilisateur : {question}"],
+]);
+// .formatMessages() retourne la liste de messages (différent de format() qui rend une string)
+const messages = await promptChat.formatMessages({ question: "Mon imprimante ne s'allume plus." });
+for (const m of messages) {
+  console.log(`[${m.type}] ${m.content}`);
+}
 </script>
 
 <script type="text/markdown">
@@ -57,6 +81,18 @@ C'est un **modèle de courrier** dans Word : le squelette est figé (« Cher [No
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Setup du LLM réutilisable pour tout le module
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+
+// `env` = réglages de la page (⚙ Réglages), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+
+// On crée un LLM "global" qu'on réutilise dans les cellules suivantes.
+// temperature: 0 -> sortie reproductible (idéal en formation).
+const llm = new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0 });
+console.log("LLM prêt.");
 </script>
 
 <script type="text/markdown">
@@ -81,6 +117,47 @@ L'OutputParser, c'est le **douanier** à la sortie du LLM : il vérifie que la m
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — JsonOutputParser : extraire un objet structuré
+// ============================================================
+// OBJECTIF FIL ROUGE : Classer une question de support en 3 dimensions
+//   - categorie  (materiel, logiciel, reseau, compte)
+//   - urgence    (basse, moyenne, haute, critique)
+//   - resume     (texte court)
+
+import { JsonOutputParser } from "@langchain/core/output_parsers";
+
+const parser = new JsonOutputParser();
+
+// ⚠️ Différence JS : sans schéma, JsonOutputParser.getFormatInstructions()
+// renvoie une chaîne VIDE en LangChain.js (en Python : "Return a JSON object.").
+// On écrit donc nous-mêmes la consigne de format.
+const formatInstructions = parser.getFormatInstructions() ||
+  "Réponds UNIQUEMENT avec un objet JSON valide contenant les clés categorie, urgence et resume, sans aucun texte autour.";
+
+// format_instructions est INJECTÉ dans le prompt — c'est ce qui dit
+// au LLM "produis du JSON valide". Sans ça, gemma3 produit souvent
+// du texte naturel au lieu de JSON.
+const prompt = await ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es un trieur de tickets support. Classe la question dans 3 dimensions :\n" +
+   "- categorie : 'materiel', 'logiciel', 'reseau' ou 'compte'\n" +
+   "- urgence : 'basse', 'moyenne', 'haute' ou 'critique'\n" +
+   "- resume : 1 phrase courte qui synthétise la demande\n\n" +
+   "{format_instructions}"],
+  ["human", "Question : {question}"],
+]).partial({ format_instructions: formatInstructions }); // partial() est async en JS
+
+const chain = prompt.pipe(llm).pipe(parser);
+
+// On teste sur une vraie question support
+const ticket = await chain.invoke({
+  question: "Bonjour, ma session Outlook a planté ce matin et " +
+            "je n'arrive plus à me reconnecter, j'ai un message " +
+            "'profil corrompu'. C'est urgent, je dois envoyer un devis.",
+});
+console.log(typeof ticket);
+console.log(ticket);
 </script>
 
 <script type="text/markdown">
@@ -90,6 +167,24 @@ L'OutputParser, c'est le **douanier** à la sortie du LLM : il vérifie que la m
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Batch sur plusieurs tickets en parallèle
+// ============================================================
+// Démonstration : 3 questions hétérogènes -> 3 tickets structurés
+
+const questionsBrutes = [
+  { question: "Mon imprimante n'imprime que des pages blanches depuis ce matin." },
+  { question: "Je n'arrive pas à me connecter au VPN d'entreprise depuis chez moi." },
+  { question: "PROBLEME CRITIQUE : Tout l'étage R+2 a perdu l'accès au serveur de fichiers !" },
+];
+
+const tickets = await chain.batch(questionsBrutes);
+
+questionsBrutes.forEach((q, i) => {
+  console.log(`Q : ${q.question}`);
+  // JSON.stringify(obj, null, 2) = json.dumps(obj, indent=2) (les accents sont conservés)
+  console.log(`T : ${JSON.stringify(tickets[i], null, 2)}\n`);
+});
 </script>
 
 <script type="text/markdown">

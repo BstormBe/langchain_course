@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 07 · Agent avec tool de calcul SLA (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 07 — Agent avec tool de calcul SLA (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex07_agent_sla.html`. Version Python : `exercices/corrections/ex07_agent_sla_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+
+> **Différence avec Python** : JavaScript n'a ni décorateur `@tool` ni docstring : chaque tool est créé avec `tool(fn, { name, description, schema })`. La `description` reprend mot pour mot la docstring Python (grille SLA comprise) et le schéma zod remplace les type hints (`priorite: str` → `z.object({ priorite: z.string() })`). Les noms des tools restent en snake_case (`calculer_echeance_sla`…) pour que le LLM voie exactement les mêmes noms qu'en Python. Autres écarts : `new Date().toISOString()` donne l'heure **UTC** (suffixe `Z`) alors que `datetime.now().isoformat()` donne l'heure **locale** : un petit `isoLocal()` retrouve le format Python (`2026-11-29T13:19:00`). Le garde-fou `recursion_limit` s'écrit `recursionLimit`, et `stream_mode="values"` devient `streamMode: "values"`.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : définir les tools
+// ============================================================
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
+import { ChatOllama } from "@langchain/ollama";
+import { createAgent } from "langchain";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+
+/** Date locale au format ISO 8601 à la seconde, sans fuseau :
+ *  l'équivalent de datetime.isoformat(timespec="seconds").
+ *  (toISOString() donnerait l'heure UTC, suffixée par Z.) */
+function isoLocal(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` +
+    `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+const obtenirHeureActuelle = tool(
+  async () => isoLocal(new Date()),
+  {
+    name: "obtenir_heure_actuelle",
+    description: "Retourne la date et l'heure actuelles au format ISO 8601. Sans paramètre.",
+    schema: z.object({}),
+  },
+);
+
+const calculerEcheanceSla = tool(
+  async ({ priorite }) => {
+    const slaMap = { P1: 1, P2: 4, P3: 24, P4: 72 };
+    if (!Object.hasOwn(slaMap, priorite)) {
+      return `Priorité invalide : ${priorite}. Doit être P1, P2, P3 ou P4.`;
+    }
+    // datetime.now() + timedelta(hours=...) : en JS on ajoute des millisecondes
+    const echeance = new Date(Date.now() + slaMap[priorite] * 3600 * 1000);
+    return isoLocal(echeance);
+  },
+  {
+    name: "calculer_echeance_sla",
+    // La description joue le rôle de la docstring : c'est elle que lit le LLM.
+    description:
+      "Calcule l'échéance SLA d'un ticket à partir de sa priorité.\n\n" +
+      "Grille SLA :\n" +
+      "- P1 (critique) : 1 heure\n" +
+      "- P2 (haute)    : 4 heures\n" +
+      "- P3 (moyenne)  : 1 jour ouvré (24h)\n" +
+      "- P4 (basse)    : 3 jours ouvrés (72h)\n\n" +
+      "Paramètre :\n" +
+      "- priorite : 'P1', 'P2', 'P3' ou 'P4'\n\n" +
+      "Retourne la date d'échéance au format ISO.",
+    schema: z.object({ priorite: z.string() }),
+  },
+);
+
+const listerTicketsEnCours = tool(
+  async ({ categorie }) => {
+    // Simulation — en vrai on appellerait l'API du système de ticketing
+    const ticketsSimules = {
+      materiel: ["TICK-1001", "TICK-1003"],
+      logiciel: ["TICK-1002", "TICK-1004", "TICK-1005"],
+      reseau: ["TICK-1006"],
+      compte: [],
+    };
+    const tickets = Object.hasOwn(ticketsSimules, categorie) ? ticketsSimules[categorie] : []; // .get(categorie, [])
+    // Même affichage que la liste Python : ['TICK-1006']
+    const liste = `[${tickets.map((t) => `'${t}'`).join(", ")}]`;
+    return `${tickets.length} ticket(s) ouvert(s) pour catégorie '${categorie}': ${liste}`;
+  },
+  {
+    name: "lister_tickets_en_cours",
+    description:
+      "Retourne la liste des tickets en cours pour une catégorie donnée.\n\n" +
+      "Paramètre :\n" +
+      "- categorie : 'materiel', 'logiciel', 'reseau', 'compte'\n\n" +
+      "Retourne le nombre et les IDs des tickets ouverts (simulation).",
+    schema: z.object({ categorie: z.string() }),
+  },
+);
+
+const TOOLS = [obtenirHeureActuelle, calculerEcheanceSla, listerTicketsEnCours];
+console.log("Tools :", TOOLS.map((t) => t.name));
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : construire l'agent (API LangChain 1.x : createAgent)
+// ============================================================
+// gemma3 ne supporte pas le tool calling -> modèle tool-capable dédié
+const TOOL_MODEL = env.OLLAMA_TOOL_MODEL ?? "llama3.2:3b";
+const llm = new ChatOllama({ model: TOOL_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+
+const SYSTEM_PROMPT =
+  "Tu es l'assistant interne de l'équipe support. Tu disposes d'outils pour " +
+  "calculer des SLA, lister les tickets et donner l'heure. Utilise-les quand " +
+  "c'est pertinent. Réponds en français de façon claire et concise.";
+
+const agent = createAgent({ model: llm, tools: TOOLS, systemPrompt: SYSTEM_PROMPT });
+
+/** Exécute l'agent en affichant chaque étape (équivalent de verbose=True).
+ *
+ *  En streamMode "values", chaque état contient TOUT l'historique. On affiche
+ *  donc tous les messages nouveaux depuis l'état précédent : quand l'agent
+ *  appelle 2 outils en parallèle, leurs 2 réponses arrivent dans le même état.
+ */
+async function demander(agent, question) {
+  let vus = 0;
+  let dernier = null;
+  const etats = await agent.stream(
+    { messages: [{ role: "user", content: question }] },
+    { recursionLimit: 10, streamMode: "values" }, // recursionLimit : garde-fou anti-boucle (ex max_iterations)
+  );
+  for await (const etat of etats) {
+    const nouveaux = etat.messages.slice(vus);
+    vus = etat.messages.length;
+    for (const msg of nouveaux) {
+      if (msg.tool_calls?.length) {
+        for (const tc of msg.tool_calls) {
+          console.log(`  -> tool ${tc.name}(${JSON.stringify(tc.args)})`);
+        }
+      } else if (msg.getType() === "tool") {
+        console.log(`  <- ${msg.name} : ${msg.content}`);
+      }
+    }
+    dernier = etat.messages.at(-1);
+  }
+  return dernier.content;
+}
+
+console.log(`Agent prêt (modèle ${TOOL_MODEL}).`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : test sur les 3 questions
+// ============================================================
+const questions = [
+  "Si je crée un ticket P1 maintenant, à quelle heure devrai-je l'avoir résolu ?",
+  "Combien de tickets de catégorie 'reseau' sont en cours ?",
+  "Pour un ticket P3 créé maintenant, donne-moi à la fois l'heure actuelle et l'échéance.",
+];
+
+for (const q of questions) {
+  console.log(`\n${"=".repeat(70)}\nQUESTION : ${q}\n`);
+  console.log(`\n>> RÉPONSE FINALE : ${await demander(agent, q)}`);
+}
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : tool d'escalade
+// ============================================================
+const escaladerTicket = tool(
+  async ({ ticket_id, raison }) =>
+    `Ticket ${ticket_id} escaladé en N2. Raison enregistrée : '${raison}'.`,
+  {
+    name: "escalader_ticket",
+    description:
+      "Escalade un ticket vers le N2 ou N3. À utiliser quand un ticket dépasse son SLA\n" +
+      "ou qu'une compétence supérieure est requise.\n\n" +
+      "Paramètres :\n" +
+      "- ticket_id : l'identifiant du ticket (ex: 'TICK-12345')\n" +
+      "- raison    : justification courte de l'escalade.",
+    schema: z.object({ ticket_id: z.string(), raison: z.string() }),
+  },
+);
+
+const TOOLS_BONUS = [...TOOLS, escaladerTicket];
+const agentBonus = createAgent({ model: llm, tools: TOOLS_BONUS, systemPrompt: SYSTEM_PROMPT });
+
+const reponse = await demander(agentBonus, "Le ticket TICK-12345 traîne depuis 6h, peux-tu l'escalader ?");
+console.log(`\n>> RÉPONSE : ${reponse}`);
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- La **description du tool** (la docstring en Python) est ce qui guide le LLM. Plus elle est précise (paramètres typés, contraintes, exemples), mieux c'est. En JS, c'est le schéma zod qui déclare les paramètres et leurs types.
+- L'agent peut **enchaîner plusieurs tools** dans un même appel grâce à l'état `messages` du graphe (plus de `agent_scratchpad`).
+- `agent.stream(..., { streamMode: "values" })` est ton ami en debug : tu vois exactement quel tool est appelé avec quels arguments, et ce qu'il renvoie. Chaque état contient **tout** l'historique : n'afficher que `etat.messages.at(-1)` fait disparaître une réponse d'outil quand l'agent en appelle deux en parallèle.
+- **Le LLM décide, le code valide** : les tools renvoient des valeurs justes, mais un modèle de 3B peut les déformer dans sa réponse finale (mauvaise durée, heures inversées…). Compare la trace et la réponse ; pour une valeur critique, affiche le résultat du tool tel quel au lieu de le faire reformuler.
+- Pièges propres au JS :
+  - `agent.stream(...)` renvoie une **Promise** d'itérable asynchrone : `await agent.stream(...)`, puis `for await (...)`.
+  - `new Date().toISOString()` est en **UTC** : en heure belge, l'heure affichée a 1 h de décalage avec l'horloge. D'où `isoLocal()`.
+  - Le type d'un message se lit avec `msg.getType()` (`"human"`, `"ai"`, `"tool"`).
+  - Les options sont en camelCase : `recursionLimit`, `streamMode`, `systemPrompt`.
+- En prod : remplacer la simulation `lister_tickets_en_cours` par un appel HTTP (`fetch`) à Jira/ServiceNow/etc.
+</script>
+
+</main>
+</body>
+</html>

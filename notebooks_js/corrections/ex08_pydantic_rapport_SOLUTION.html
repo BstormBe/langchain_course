@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 08 · Validation zod d'un rapport d'incident (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 08 — Validation zod d'un rapport d'incident (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex08_pydantic_rapport.html`. Version Python : `exercices/corrections/ex08_pydantic_rapport_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+
+> **Différence avec Python** : Pydantic devient **zod**. Le schéma est un objet (`z.object({...})`), pas une classe : le résultat est un **objet JavaScript simple** déjà validé, pas une instance de `RapportIncident`. On le vérifie avec `RapportIncident.safeParse(rapport).success`. La `ValidationError` devient une `ZodError`, et `model_validate(dict)` devient `RapportIncident.safeParse(objet)` (ou `.parse()`, qui lève l'erreur).
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : schéma zod (le modèle Pydantic de Python)
+// ============================================================
+import { z } from "zod";
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+
+// env = les réglages de la page (bouton ⚙), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+
+const RapportIncident = z
+  .object({
+    titre: z.string().max(100).describe("Titre court de l'incident"),
+    // Literal["P1", "P2"] -> z.enum
+    severite: z.enum(["P1", "P2"]).describe("Sévérité (P1=critique, P2=haute)"),
+    // min_length=1 -> .min(1) sur un tableau
+    services_impactes: z
+      .array(z.string())
+      .min(1)
+      .describe("Liste des services métier impactés"),
+    // int, ge=1 -> .int().min(1)
+    nb_utilisateurs_impactes: z
+      .number()
+      .int()
+      .min(1)
+      .describe("Nombre estimé d'utilisateurs touchés"),
+    // min_length=3, max_length=5
+    actions_immediates: z
+      .array(z.string())
+      .min(3)
+      .max(5)
+      .describe("3 à 5 actions immédiates à mener"),
+    responsable: z.string().describe("Équipe ou personne en charge"),
+    // float, ge=0.5, le=48
+    delai_resolution_estime_h: z
+      .number()
+      .min(0.5)
+      .max(48)
+      .describe("Estimation initiale de remise en service (heures)"),
+  })
+  .describe("Rapport d'incident structuré (P1/P2 uniquement)."); // la docstring Python
+
+// Vérification du schéma (l'équivalent de model_json_schema()["properties"].keys())
+console.log(Object.keys(z.toJSONSchema(RapportIncident).properties));
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : chaîne avec withStructuredOutput
+// ============================================================
+const llm = new ChatOllama({ model: OLLAMA_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+// ChatOllama utilise par défaut la méthode "jsonSchema" : Ollama contraint la
+// sortie au JSON Schema déduit du schéma zod, puis zod valide l'objet reçu.
+const llmStruct = llm.withStructuredOutput(RapportIncident);
+
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es l'analyste d'incidents IT. Transforme la description fournie en " +
+   "rapport d'incident structuré complet et fidèle aux faits."],
+  ["human", "{description}"],
+]);
+
+const chain = prompt.pipe(llmStruct);
+console.log(`Chaîne prête (Ollama : ${OLLAMA_HOST} · modèle : ${OLLAMA_MODEL}).`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : test
+// ============================================================
+const description = `
+À 14h32 ce 12 mars 2026, le service Comptabilité a perdu l'accès au serveur ERP Sage X3.
+30 personnes sont bloquées et ne peuvent ni saisir leurs factures ni générer leurs reportings.
+La clôture mensuelle est prévue dans 3 jours. L'équipe Infrastructure investigue : ça ressemble
+à une saturation disque sur le serveur applicatif. Pas d'impact sur les autres services.
+Estimation initiale de remise en route : 2 à 4 heures.
+`;
+
+const rapport = await chain.invoke({ description });
+// Pas d'instance de classe en JS : on vérifie la conformité au schéma
+const conforme = RapportIncident.safeParse(rapport).success;
+console.log(`Type : ${typeof rapport} (${rapport.constructor.name}) — conforme à RapportIncident ? ${conforme}`);
+console.log(JSON.stringify(rapport, null, 2)); // model_dump_json(indent=2)
+
+// Vérification critique : services_impactes contient bien la Compta
+console.log(`\n>>> services_impactes : ${JSON.stringify(rapport.services_impactes)}`);
+const okService = rapport.services_impactes.some((s) => {
+  const l = s.toLowerCase();
+  return l.includes("compta") || l.includes("sage") || l.includes("erp");
+});
+if (!okService) throw new Error("Le rapport devrait mentionner la Compta ou Sage X3.");
+console.log("OK : service correctement identifié.");
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : forcer une erreur de validation
+// ============================================================
+// 1) Côté LLM : avec une description « 0 utilisateur », un petit modèle a
+//    tendance à INVENTER un incident plausible plutôt qu'à écrire 0.
+//    zod ne lève alors aucune erreur : il protège la forme, pas les faits.
+const descriptionBuggy =
+  "Rapport de test. Nombre d'utilisateurs impactés : 0. Sévérité : P3. " +
+  "Aucune action à mener.";
+try {
+  const rapportBuggy = await chain.invoke({ description: descriptionBuggy });
+  console.log("Le LLM a produit un rapport valide (à relire : est-il fidèle ?) :");
+  console.log(JSON.stringify(rapportBuggy, null, 2));
+} catch (e) {
+  // L'erreur zod arrive enveloppée par LangChain (OutputParserException) :
+  // le détail des champs fautifs est dans le message.
+  console.log(`Erreur levée sur la sortie du LLM : ${e.name} : ${String(e.message).slice(0, 300)}`);
+}
+
+// 2) Démonstration déterministe : on valide directement une donnée fautive,
+//    comme si elle venait du LLM. Ici l'erreur est garantie.
+const donneesFautives = {
+  titre: "Test",
+  severite: "P3",                    // hors z.enum(["P1", "P2"])
+  services_impactes: [],             // .min(1)
+  nb_utilisateurs_impactes: 0,       // .min(1)
+  actions_immediates: ["Rien"],      // 3 à 5 actions
+  responsable: "Équipe test",
+  delai_resolution_estime_h: 100,    // .max(48)
+};
+// safeParse = model_validate sans exception : { success, data, error }
+const res = RapportIncident.safeParse(donneesFautives);
+if (!res.success) {
+  console.log(`\nVALIDATION ERROR (attendu, ${res.error.name}) : ${res.error.issues.length} erreurs`);
+  for (const issue of res.error.issues) {
+    console.log(`  - ${issue.path[0]} : ${issue.message}`);
+  }
+  console.log("\nOK : la validation zod a fait son job.");
+}
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- `z.enum([...])` (le `Literal[...]` de Python) ferme les valeurs autorisées — **bien plus strict** qu'un `z.string()`.
+- `.min()`, `.max()`, `.int()` posent des **invariants métier** (les `ge`, `le`, `min_length`, `max_length` de Pydantic). Sur un `z.array`, `.min()` / `.max()` portent sur le **nombre d'éléments** ; sur un `z.string`, sur le nombre de caractères.
+- `withStructuredOutput` est l'API moderne — plus robuste que `StructuredOutputParser` (le `PydanticOutputParser` de Python) quand le modèle supporte la sortie structurée.
+- Une `ZodError` (la `ValidationError` de Pydantic) est ton **filet de sécurité** avant que la donnée n'atteigne ton API ticketing — wrap toujours dans un `try`/`catch` en prod (ou utilise `safeParse`) et logge l'input qui a causé le problème.
+- Le rapport est valide : est-il **vrai** ? Pas forcément. zod garantit la **forme**, pas les **faits** (responsable inventé, action ajoutée) : la vérification se fait contre le texte source, ou par un humain.
+- **Pièges JS** :
+  - zod renvoie un **objet simple**, pas une instance : `typeof rapport` vaut `"object"` et `rapport.constructor.name` vaut `"Object"`. Pour vérifier le type, c'est `safeParse(...).success`.
+  - `z.number()` accepte les décimaux : sans `.int()`, `nb_utilisateurs_impactes: 2.5` passerait (Python distingue `int` et `float`, JavaScript n'a qu'un type `number`).
+  - Une erreur levée **dans la chaîne** arrive enveloppée par LangChain (`OutputParserException`) ; une erreur levée par `.parse()` directement est une `ZodError` avec `error.issues`.
+  - Sans `await` devant `chain.invoke(...)`, on obtient une `Promise`, et `rapport.services_impactes` vaut `undefined`.
+</script>
+
+</main>
+</body>
+</html>

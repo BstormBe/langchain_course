@@ -59,6 +59,78 @@ Agent    : Question -> "j'ai besoin de chercher la KB"    (LLM choisit)
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Définir des Tools : la fonction tool()
+// ============================================================
+// En Python, un Tool = une fonction annotée avec @tool, dont la DOCSTRING
+// devient la "description" lue par le LLM. JavaScript n'a ni décorateur
+// (stable) ni docstring : on passe la fonction à tool() avec un objet
+// { name, description, schema }.
+// -> La `description` joue le rôle de la docstring : elle est CRITIQUE,
+//    c'est à travers elle que le LLM comprend à quoi sert le tool.
+// -> Le `schema` zod remplace les type hints Python (paramètres + types).
+
+import { tool } from "langchain";
+import { z } from "zod";
+
+const calculer = tool(
+  async ({ expression }) => {
+    try {
+      // ATTENTION : évaluer du code est dangereux en prod. Pour la formation, OK
+      // (on filtre quand même : chiffres et opérateurs uniquement).
+      // En vraie vie, utiliser un parseur d'expressions dédié (ex. mathjs).
+      if (!/^[\d\s+\-*/().%]+$/.test(expression)) throw new Error("caractères non autorisés");
+      const result = Function(`"use strict"; return (${expression});`)();
+      return `Résultat : ${result}`;
+    } catch (e) {
+      return `Erreur de calcul : ${e.message}`;
+    }
+  },
+  {
+    name: "calculer",
+    description:
+      "Calcule une expression mathématique simple (ex: '2+2*3'). " +
+      "À utiliser uniquement pour des opérations arithmétiques basiques.",
+    schema: z.object({ expression: z.string() }),
+  },
+);
+
+const creerTicket = tool(
+  async ({ titre, categorie, priorite }) => {
+    // Simulation — en vrai on appellerait l'API Jira/ServiceNow/etc.
+    // Équivalent de datetime.now().strftime('%Y%m%d%H%M%S')
+    const ticketId = `TICK-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}`;
+    console.log(`  [TICKETING] Ticket créé : ${ticketId} | ${priorite} | ${categorie} | ${titre}`);
+    return `Ticket ${ticketId} créé avec priorité ${priorite}.`;
+  },
+  {
+    name: "creer_ticket",
+    description:
+      "Crée un ticket de support dans le système de ticketing interne.\n" +
+      "Paramètres :\n" +
+      "- titre : résumé court du problème\n" +
+      "- categorie : 'materiel', 'logiciel', 'reseau' ou 'compte'\n" +
+      "- priorite : 'P1' (critique), 'P2' (haute), 'P3' (moyenne), 'P4' (basse)\n" +
+      "Retourne l'ID du ticket créé.",
+    schema: z.object({
+      titre: z.string(),
+      categorie: z.string(),
+      priorite: z.string(),
+    }),
+  },
+);
+
+const heureActuelle = tool(
+  async () => new Date().toISOString(), // équivalent de datetime.now().isoformat()
+  {
+    name: "heure_actuelle",
+    description: "Retourne la date et l'heure actuelles au format ISO. Pas de paramètre.",
+    schema: z.object({}),
+  },
+);
+
+const outils = [calculer, creerTicket, heureActuelle];
+console.log("Tools disponibles :", outils.map((t) => t.name));
 </script>
 
 <script type="text/markdown">
@@ -68,6 +140,34 @@ Agent    : Question -> "j'ai besoin de chercher la KB"    (LLM choisit)
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Brancher les tools sur le LLM avec bindTools
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+// ATTENTION : gemma3 ne supporte PAS le tool calling dans Ollama
+// ("does not support tools"). On utilise un modèle tool-capable dédié
+// (réglage OLLAMA_TOOL_MODEL, défaut llama3.2:3b).
+const TOOL_MODEL = env.OLLAMA_TOOL_MODEL ?? "llama3.2:3b";
+const llm = new ChatOllama({ model: TOOL_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+
+// bindTools attache les tools au modèle (bind_tools en Python). Le LLM saura
+// maintenant qu'il peut produire des "tool_calls" dans sa réponse.
+const llmAvecTools = llm.bindTools(outils);
+
+// Test : on pose une question qui DEMANDE un tool
+const reponse = await llmAvecTools.invoke("Combien font 17 multiplié par 23 ?");
+console.log("Tool calls demandés par le LLM :");
+console.log(reponse.tool_calls);
+
+// Un modèle de 3B ne décide pas toujours d'appeler le tool : il peut
+// répondre directement en texte (parfois faux). On le détecte :
+if (!reponse.tool_calls?.length) {
+  console.log("\nAucun tool appelé — le modèle a répondu directement :");
+  console.log(reponse.content);
+  console.log("(Relance la cellule ou reformule : « Utilise l'outil calculer pour 17*23 ».)");
+}
 </script>
 
 <script type="text/markdown">
@@ -77,6 +177,54 @@ Agent    : Question -> "j'ai besoin de chercher la KB"    (LLM choisit)
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Boucle Agent manuelle (pédagogique)
+// ============================================================
+// On construit la boucle agent À LA MAIN pour bien comprendre.
+// En prod on utilise createAgent (cellule suivante) — mais voir
+// la mécanique en vrai aide énormément.
+
+import { HumanMessage, ToolMessage } from "@langchain/core/messages";
+
+// Mapping nom -> tool (pour exécuter le bon tool)
+const toolsParNom = Object.fromEntries(outils.map((t) => [t.name, t]));
+
+/** Boucle classique d'agent : LLM décide -> on exécute -> on renvoie au LLM. */
+async function boucleAgent(question, maxIter = 5) {
+  const messages = [new HumanMessage(question)];
+
+  for (let i = 0; i < maxIter; i++) {
+    console.log(`\n--- Iteration ${i + 1} ---`);
+    const aiMsg = await llmAvecTools.invoke(messages);
+    messages.push(aiMsg);
+
+    // Si pas de tool_calls, c'est la réponse finale
+    if (!aiMsg.tool_calls?.length) {
+      console.log(`REPONSE FINALE : ${aiMsg.content}`);
+      return aiMsg.content;
+    }
+
+    // Sinon, on exécute chaque tool demandé
+    for (const tc of aiMsg.tool_calls) {
+      console.log(`  Appel tool : ${tc.name}(${JSON.stringify(tc.args)})`);
+      const toolFunc = toolsParNom[tc.name];
+      const result = toolFunc
+        ? await toolFunc.invoke(tc.args)
+        : `Erreur : tool inconnu '${tc.name}'`; // un petit modèle peut inventer un nom
+      console.log(`  Résultat   : ${result}`);
+      messages.push(new ToolMessage({ content: String(result), tool_call_id: tc.id }));
+    }
+  }
+
+  console.log("Limite d'itérations atteinte.");
+  return null;
+}
+
+// Test 1 : question qui mobilise creer_ticket + heure_actuelle
+await boucleAgent(
+  "Mon serveur de paie plante depuis 2h. Crée un ticket P1 catégorie 'logiciel' " +
+  "avec un titre clair, et donne-moi l'heure actuelle."
+);
 </script>
 
 <script type="text/markdown">
@@ -91,6 +239,70 @@ C'est le pattern **ReAct** (Reasoning + Acting) en action.
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Version "production" avec createAgent (LangChain 1.x)
+// ============================================================
+// Historique de l'API agent (identique en Python et en JS) :
+//   - 0.x : AgentExecutor + createToolCallingAgent
+//           -> déplacés dans le paquet @langchain/classic (héritage)
+//   - createReactAgent de @langchain/langgraph/prebuilt -> remplacé par createAgent
+//   - 1.x : createAgent (paquet "langchain")               <- ACTUEL
+//
+// createAgent s'exécute sur le runtime LangGraph (état, checkpointer,
+// streaming) et accepte : model, tools, systemPrompt, responseFormat,
+// middleware, checkpointer.
+
+import { createAgent } from "langchain";
+
+// Note : on passe le LLM "nu", PAS llmAvecTools.
+// createAgent appelle bindTools(outils) en interne.
+const agentExecutor = createAgent({
+  model: llm,
+  tools: outils,
+  systemPrompt:
+    "Tu es l'assistant support technique. Tu disposes d'outils pour " +
+    "créer des tickets, calculer, et obtenir l'heure. Utilise-les " +
+    "quand c'est pertinent.",
+});
+
+// Invocation : on passe une liste de messages, on reçoit l'état final.
+// Pas besoin de placeholder "agent_scratchpad" : le graphe gère l'état.
+const result = await agentExecutor.invoke({
+  messages: [
+    {
+      role: "user",
+      content: "Crée un ticket P3 catégorie 'reseau' pour : 'Wi-Fi instable salle de réunion 3'.",
+    },
+  ],
+});
+
+// Le dernier message de l'état = la réponse finale de l'agent.
+const reponseFinale = result.messages.at(-1).content;
+console.log(`\nRéponse finale : ${reponseFinale}`);
+
+// ------------------------------------------------------------
+// Bonus : trace pas-à-pas avec .stream() (équivalent moderne de verbose=True)
+// ------------------------------------------------------------
+console.log("\n=== Trace pas-à-pas ===");
+const events = await agentExecutor.stream(
+  {
+    messages: [
+      {
+        role: "user",
+        content: "Donne-moi l'heure puis crée un ticket P2 catégorie 'logiciel' titre 'Outlook crash au boot'.",
+      },
+    ],
+  },
+  { streamMode: "values" }, // état complet à chaque étape du graphe (stream_mode en Python)
+);
+for await (const event of events) {
+  const lastMsg = event.messages.at(-1);
+  // getType() : "human", "ai", "tool"… (type(last_msg).__name__ en Python)
+  console.log(`--- ${lastMsg.getType()} ---`);
+  // Si le LLM a décidé d'appeler un tool, on voit les tool_calls
+  // Sinon on voit le contenu texte (message user, résultat du tool, ou réponse finale)
+  console.log(lastMsg.content ? lastMsg.content : lastMsg.tool_calls);
+}
 </script>
 
 <script type="text/markdown">

@@ -106,12 +106,9 @@ docker exec formation-ollama ollama pull llama3.2:3b
 
 ## 📓 Comment utiliser les notebooks de cours
 
-Les notebooks dans `notebooks/` contiennent la **théorie** (cellules Markdown) mais les **cellules de code sont vides** — c'est intentionnel !
+Dans ce kit de fin de formation, les notebooks de `notebooks/` contiennent la **théorie et le code complet**, tel qu'exécuté en séance. Relance-les cellule par cellule (les sorties ont été effacées : elles varient d'une exécution à l'autre).
 
-**Le principe :**
-1. Le formateur explique le concept et exécute le code en direct
-2. Tu codes avec lui, cellule par cellule
-3. Tu peux annoter les cellules Markdown avec tes propres notes
+Les corrections des exercices sont dans `exercices/corrections/`, avec un corrigé commenté (`CORRIGES_COMMENTES.md`).
 
 > 💡 **Tip :** Ne saute pas les cellules d'observation (`# Ce que tu dois observer`). Elles t'aident à comprendre ce qui se passe sous le capot.
 

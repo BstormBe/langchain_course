@@ -46,6 +46,36 @@ Une chaîne LangChain est **opaque par défaut** : tu vois la sortie finale, pas
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Debug verbose : voir TOUT ce qui passe
+// ============================================================
+import { ConsoleCallbackHandler } from "@langchain/core/tracers/console";
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+
+// Équivalent de set_debug(True) : le traceur console, passé à l'appel.
+// (Pas d'interrupteur global en JS -> pas besoin de "set_debug(False)" après :
+//  seuls les appels qui reçoivent ce callback sont tracés.)
+const debugHandler = new ConsoleCallbackHandler();
+// Les callbacks tournent par défaut "en arrière-plan" ; on demande à
+// LangChain de les attendre pour que les traces s'affichent sous CETTE cellule.
+debugHandler.awaitHandlers = true;
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const llm = new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0 });
+
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system", "Tu es concis."],
+  ["human", "{q}"],
+]);
+const chain = prompt.pipe(llm).pipe(new StringOutputParser());
+
+console.log("\n=== Exécution avec debug ===");
+await chain.invoke(
+  { q: "Que fait LangChain en 1 phrase ?" },
+  { callbacks: [debugHandler] }, // <- c'est ici qu'on "allume" le debug
+);
 </script>
 
 <script type="text/markdown">
@@ -55,6 +85,40 @@ Une chaîne LangChain est **opaque par défaut** : tu vois la sortie finale, pas
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Callback custom : mesurer la latence
+// ============================================================
+// Un callback permet d'instrumenter la chaîne sans modifier son code.
+// En JS, les méthodes s'appellent handleLLMStart / handleLLMEnd
+// (on_llm_start / on_llm_end en Python), et perf_counter() devient
+// performance.now() (en millisecondes).
+
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
+
+/** Mesure le temps passé dans chaque LLM call. */
+class LatencyTracker extends BaseCallbackHandler {
+  name = "LatencyTracker";   // obligatoire en JS : chaque handler a un nom
+  awaitHandlers = true;      // affichage synchrone sous la cellule (voir cellule 1)
+
+  handleLLMStart() {
+    this.tStart = performance.now();
+  }
+
+  handleLLMEnd(output) {
+    const elapsed = (performance.now() - this.tStart) / 1000;
+    // llmOutput : infos globales renvoyées par le fournisseur (souvent vide avec Ollama)
+    const usage = output.llmOutput ?? {};
+    // En JS, le comptage de tokens est rangé sur le message : usage_metadata
+    const tokens = output.generations[0]?.[0]?.message?.usage_metadata;
+    console.log(`  [LLM] ${elapsed.toFixed(2)}s  | usage=${JSON.stringify(usage)}  | tokens=${JSON.stringify(tokens)}`);
+  }
+}
+
+const tracker = new LatencyTracker();
+await chain.invoke(
+  { q: "Donne 3 conseils pour debugger un RAG en local." },
+  { callbacks: [tracker] },
+);
 </script>
 
 <script type="text/markdown">
@@ -91,6 +155,68 @@ Même avec `temperature: 0`, il y a une part de variabilité (à cause des opér
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Mini-éval : check de qualité automatique
+// ============================================================
+// On vérifie que notre RAG répond correctement à un panel de questions
+// avec des réponses attendues. Pattern d'éval ULTRA simple — en vrai
+// tu utiliserais ragas, deepeval, ou le LLM-as-judge.
+//
+// En Python, on recharge l'index Chroma persistant du Module 5.
+// Ici, chaque page est autonome et le vector store vit en mémoire :
+// on reconstruit rapidement l'index de la KB (mêmes fichiers, même
+// découpage 600/80 qu'au Module 5). Premier lancement : téléchargement
+// du modèle d'embeddings (~90 Mo), mis en cache par le navigateur ensuite.
+
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { Document } from "@langchain/core/documents";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { RunnableSequence, RunnableLambda } from "@langchain/core/runnables";
+
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+
+// --- Reconstruction de l'index (remplace le rechargement de chroma_db_v2) ---
+const KB_FILES = ["kb_compte.md", "kb_logiciel.md", "kb_materiel.md", "kb_reseau.md"];
+const docsKb = await Promise.all(KB_FILES.map(async (f) => new Document({
+  pageContent: await (await fetch(`../../data/support_kb/${f}`)).text(),
+  metadata: { source: f },
+})));
+const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 600, chunkOverlap: 80 });
+const vectorstore = await MemoryVectorStore.fromDocuments(await splitter.splitDocuments(docsKb), embeddings);
+const retriever = vectorstore.asRetriever({ k: 3 });
+
+const promptRag = ChatPromptTemplate.fromMessages([
+  ["system", "Réponds en t'appuyant sur le contexte. Si pas dans le contexte, dis-le.\n\n{context}"],
+  ["human", "{question}"],
+]);
+
+const fmt = (docs) => docs.map((d) => d.pageContent).join("\n\n");
+
+const rag = RunnableSequence.from([
+  { context: RunnableLambda.from((x) => x.question).pipe(retriever).pipe(fmt), question: (x) => x.question },
+  promptRag, llm, new StringOutputParser(),
+]);
+
+// Jeu d'éval : [question, mots-clés attendus dans la réponse]
+const evalSet = [
+  ["Comment réinitialiser mon mot de passe ?", ["portail", "self-service"]],
+  ["Outlook plante au démarrage", ["profil"]],
+  ["VPN ne se connecte pas", ["GlobalProtect"]],
+  ["Comment cuisiner une tarte ?", ["pas", "documentation"]], // hors KB -> doit dire qu'il sait pas
+];
+
+console.log(`${"Question".padEnd(45)} ${"Score".padEnd(8)} Mots-clés trouvés`);
+console.log("-".repeat(100));
+for (const [question, motsCles] of evalSet) {
+  const reponse = (await rag.invoke({ question })).toLowerCase();
+  const trouves = motsCles.filter((m) => reponse.includes(m.toLowerCase()));
+  const score = `${trouves.length}/${motsCles.length}`;
+  console.log(`${question.slice(0, 43).padEnd(45)} ${score.padEnd(8)} ${JSON.stringify(trouves)}`);
+}
 </script>
 
 <script type="text/markdown">

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 03 · Mini moteur de recherche sémantique (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 03 — Mini moteur de recherche sémantique (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex03_recherche_semantique.html`. Version Python : `exercices/corrections/ex03_recherche_semantique_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : préparer le corpus
+// ============================================================
+// Pas de tuples en JavaScript : un tableau de paires [id, texte]
+const corpus = [
+  ["FAQ-001", "Comment réinitialiser le mot de passe de ma session Windows ?"],
+  ["FAQ-002", "Mon écran ne s'allume pas, que faire ?"],
+  ["FAQ-003", "L'imprimante du couloir affiche 'erreur de bourrage'."],
+  ["FAQ-004", "Le wifi de la salle B201 est instable depuis ce matin."],
+  ["FAQ-005", "Excel plante quand j'ouvre un fichier de plus de 100 Mo."],
+  ["FAQ-006", "Comment activer l'authentification à deux facteurs (MFA) ?"],
+  ["FAQ-007", "Le câble HDMI de mon écran ne tient plus, peut-on me le remplacer ?"],
+  ["FAQ-008", "Sage X3 refuse ma connexion ce matin."],
+];
+
+const requetes = [
+  "le moniteur affiche du noir",
+  "mon password ne marche plus",
+  "l'imprimante coince",
+];
+console.log(`${corpus.length} entrées, ${requetes.length} requêtes.`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : recherche naïve par sous-chaîne
+// ============================================================
+/** Retourne les k entrées qui contiennent au moins un mot de la requête. */
+function rechercheNaive(corpus, requete, k = 3) {
+  const mots = requete.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = [];
+  for (const [id, texte] of corpus) {
+    const score = mots.filter((mot) => texte.toLowerCase().includes(mot)).length;
+    if (score > 0) matches.push([id, texte, score]);
+  }
+  // Tri par score décroissant (sort() est stable, comme en Python)
+  matches.sort((a, b) => b[2] - a[2]);
+  return matches.slice(0, k);
+}
+console.log("rechercheNaive prête.");
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : indexation (MemoryVectorStore) + recherche sémantique
+// ============================================================
+// Premier lancement : téléchargement du modèle (~90 Mo), ensuite mis en cache
+// par le navigateur.
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { Document } from "@langchain/core/documents";
+
+// Même modèle que Python, converti en ONNX. Pas de device ni de
+// normalize_embeddings : transformers.js tourne sur le CPU du navigateur et
+// LangChain.js normalise déjà les vecteurs par défaut.
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+
+const documents = corpus.map(
+  ([id, texte]) => new Document({ pageContent: texte, metadata: { id } }),
+);
+// Python : Chroma.from_documents(..., collection_name="exo_faq").
+// Ici l'index vit en mémoire : re-exécuter la cellule recrée un store neuf,
+// donc pas de doublons.
+const vectorstore = await MemoryVectorStore.fromDocuments(documents, embeddings);
+console.log(`Indexé : ${vectorstore.memoryVectors.length} documents.`);
+
+// ATTENTION : MemoryVectorStore renvoie une SIMILARITÉ cosinus
+// (plus c'est haut, mieux c'est), pas une distance comme Chroma.
+async function rechercheSemantique(vs, requete, k = 3) {
+  const docs = await vs.similaritySearchWithScore(requete, k);
+  return docs.map(([d, score]) => [d.metadata.id, d.pageContent, score]);
+}
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 4 : comparaison côte-à-côte
+// ============================================================
+for (const req of requetes) {
+  console.log(`\n>>> REQUÊTE : '${req}'`);
+  console.log("\n  Recherche NAÏVE :");
+  const naive = rechercheNaive(corpus, req);
+  if (naive.length === 0) console.log("    (aucun résultat)");
+  for (const [id, texte, score] of naive) {
+    console.log(`    [${id}] (score=${score}) ${texte}`);
+  }
+
+  console.log("\n  Recherche SÉMANTIQUE :");
+  const sem = await rechercheSemantique(vectorstore, req);
+  for (const [id, texte, score] of sem) {
+    console.log(`    [${id}] (sim=${score.toFixed(3)}) ${texte}`);
+  }
+}
+</script>
+
+<script type="text/markdown">
+> **Différence avec Python** : Chroma affiche une **distance** (`dist`, plus petit = plus proche), le `MemoryVectorStore` une **similarité cosinus** (`sim`, plus grand = plus proche). Les vecteurs étant normalisés, on passe de l'une à l'autre par `distance = 2 − 2 × sim` (distance L2 au carré, la métrique par défaut de Chroma) : le classement est le même, seul le sens des chiffres change.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : score de rappel
+// ============================================================
+const attendus = {
+  "le moniteur affiche du noir": "FAQ-002",
+  "mon password ne marche plus": "FAQ-001",
+  "l'imprimante coince": "FAQ-003",
+};
+
+console.log(`${"Requête".padEnd(35)} ${"Naïve".padEnd(8)} Sémantique`);
+console.log("-".repeat(70));
+for (const [req, attendu] of Object.entries(attendus)) {
+  const naiveTop = rechercheNaive(corpus, req).map((r) => r[0]);
+  const semTop = (await rechercheSemantique(vectorstore, req)).map((r) => r[0]);
+  const nOk = naiveTop.includes(attendu) ? "✓" : "✗";
+  const sOk = semTop.includes(attendu) ? "✓" : "✗";
+  console.log(`${req.slice(0, 33).padEnd(35)} ${nOk.padEnd(8)} ${sOk}`);
+}
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- La recherche naïve échoue dès que le mot exact n'est pas présent ("moniteur" vs "écran").
+- L'embedding capture la **proximité sémantique**, pas la chaîne de caractères.
+- En général : la sémantique gagne sur les requêtes paraphrasées, la naïve gagne sur les recherches exactes (codes produits, IDs, noms propres).
+- En prod : combiner les deux (recherche **hybride**, supportée nativement par Chroma + BM25 ou par Weaviate).
+- Piège propre au JS : `similaritySearchWithScore` du `MemoryVectorStore` renvoie une **similarité** (plus haut = mieux), Chroma une **distance** (plus bas = mieux). Même nom de méthode, sens opposé : vérifie la convention du store avant de fixer un seuil.
+- Piège propre au JS : `rechercheSemantique` est asynchrone ; sans `await`, on obtient une `Promise` et le `.map(...)` qui suit plante.
+</script>
+
+</main>
+</body>
+</html>

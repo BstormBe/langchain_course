@@ -81,9 +81,53 @@ On vérifie d'abord les versions disponibles (rien à installer : LangChain.js e
 </script>
 
 <script type="text/x-cell">
+// Rien à installer : la page charge une version figée de LangChain.js
+// (dossier ../vendor, déclarée dans une "import map"). Équivalent JS de
+// `import langchain; print(langchain.__version__)` : les paquets JS n'exposent
+// pas de __version__, on lit donc les versions notées dans l'import map.
+const source = await (await fetch("../vendor/importmap.js")).text();
+const versions = source.match(/Versions : (.*)/)[1].split(", ");
+console.log(versions.filter((v) => /^(langchain|@langchain\/core|@langchain\/ollama)@/.test(v)).join(" | "));
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// HELLO WORLD LCEL : la chaîne minimale viable
+// ============================================================
+
+// 1. Import des trois briques de base de LCEL
+import { ChatOllama } from "@langchain/ollama";                    // Le LLM (notre "moteur")
+import { ChatPromptTemplate } from "@langchain/core/prompts";      // Le template de prompt
+import { StringOutputParser } from "@langchain/core/output_parsers"; // Le parser de sortie (StrOutputParser en Python)
+
+// `env` = réglages de la page (bouton ⚙ Réglages), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+
+// 2. On instancie chaque brique INDÉPENDAMMENT
+//    Note : on suppose qu'Ollama tourne sur le port par défaut 11434
+//    Pour le moment, peu importe le modèle — on l'étudiera en Module 2
+const llm = new ChatOllama({
+  model: "gemma3:4b",   // Modèle de la formation (pré-téléchargé par docker compose)
+  baseUrl: OLLAMA_HOST, // URL d'Ollama (base_url en Python)
+  temperature: 0,       // 0 = déterministe (idéal en formation)
+});
+
+// Le prompt est un "moule" avec des trous {variable} qu'on remplira plus tard
+const prompt = ChatPromptTemplate.fromTemplate(
+  "Explique le concept de {concept} en une seule phrase claire et pédagogique."
+);
+
+// Le parser convertit la réponse du LLM (objet AIMessage complexe) en simple string
+const parser = new StringOutputParser();
+
+// 3. ⚡ LA MAGIE LCEL : on assemble avec .pipe() (lire de gauche à droite)
+//    prompt -> llm -> parser
+const chaine = prompt.pipe(llm).pipe(parser);
+
+// 4. On exécute avec await .invoke() en passant un objet { nomVariable: valeur }
+const resultat = await chaine.invoke({ concept: "le RAG (Retrieval-Augmented Generation)" });
+
+console.log(resultat);
 </script>
 
 <script type="text/markdown">
@@ -125,12 +169,51 @@ Un Runnable, c'est comme un **périphérique USB** : peu importe le fabricant (c
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// DÉCOUVRIR L'INTERFACE RUNNABLE
+// ============================================================
+
+// --- 1. Inspecter l'entrée/sortie (toujours faire ça en debug !) ---
+// Une chaîne construite avec .pipe() est une RunnableSequence :
+// .first = première brique, .last = dernière brique.
+// (Python : chaine.input_schema.model_json_schema() — pas d'équivalent direct en JS)
+console.log("📥 Variables d'ENTRÉE de la chaîne :");
+console.log(chaine.first.inputVariables);
+// => Doit attendre ["concept"], donc un objet { concept: string }
+
+console.log("\n📤 SORTIE de la chaîne : produite par", chaine.last.constructor.name);
+// => StringOutputParser, donc une string
 </script>
 
 <script type="text/x-cell">
+// --- 2. STREAM : afficher la réponse token par token (effet "ChatGPT") ---
+console.log("🌊 Mode streaming (regardez les mots arriver un à un) :\n");
+
+for await (const chunk of await chaine.stream({ concept: "ChromaDB" })) {
+  // Chaque chunk est un morceau de la réponse — on l'affiche sans saut de ligne
+  stdout.write(chunk);
+}
+
+console.log("\n\n✅ Stream terminé");
 </script>
 
 <script type="text/x-cell">
+// --- 3. BATCH : traiter plusieurs entrées en parallèle ---
+// Cas d'usage : générer 50 descriptions produits sans attendre 50 fois la latence
+const concepts = [
+  { concept: "Ollama" },
+  { concept: "un embedding vectoriel" },
+  { concept: "un Vector Store" },
+];
+
+// .batch() exécute les 3 appels en concurrence (sous le capot : Promise.all,
+// limitable avec { maxConcurrency: n })
+const resultats = await chaine.batch(concepts);
+
+concepts.forEach((entree, i) => {
+  console.log(`❓ ${entree.concept}`);
+  console.log(`💬 ${resultats[i]}\n`);
+});
 </script>
 
 <script type="text/markdown">
@@ -178,6 +261,50 @@ Si vous maîtrisez ce pattern aujourd'hui, le Module 4 sera une formalité.
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// RUNNABLEPARALLEL + RUNNABLEPASSTHROUGH
+// Préparation au pattern RAG du Module 4
+// ============================================================
+
+import { RunnablePassthrough, RunnableParallel, RunnableLambda, RunnableSequence } from "@langchain/core/runnables";
+
+// 🔧 FIL ROUGE - Brique #1 : un "faux" retriever
+// En Module 4, cette fonction sera REMPLACÉE par une vraie recherche vectorielle
+// L'API restera la même : (string) -> string. C'est ÇA, la modularité LCEL.
+/** Simule une recherche dans la base de connaissances support. */
+function fakeRetriever(question) {
+  const baseDeConnaissance = {
+    "redémarrer": "Procédure SUPP-042 : sudo systemctl restart app-support",
+    "mot de passe": "Politique SEC-101 : minimum 14 caractères, rotation tous les 90 jours",
+    "vpn": "Guide NET-007 : utiliser OpenVPN avec le profil corp-prod.ovpn",
+  };
+  // Recherche par mot-clé (volontairement simpliste pour la démo)
+  for (const [motCle, doc] of Object.entries(baseDeConnaissance)) {
+    if (question.toLowerCase().includes(motCle)) {
+      return `[Document interne] ${doc}`;
+    }
+  }
+  return "[Aucun document pertinent trouvé]";
+}
+
+// 🎯 LA STRUCTURE CLÉ DU RAG
+// Pour un input "comment redémarrer ?", on veut produire :
+// {
+//   context:  fakeRetriever("comment redémarrer ?"),  // le doc trouvé
+//   question: "comment redémarrer ?"                   // la question originale
+// }
+const preparationRag = RunnableParallel.from({
+  context: RunnableLambda.from(fakeRetriever), // branche 1 : recherche le doc
+  question: new RunnablePassthrough(),         // branche 2 : passe l'entrée TELLE QUELLE
+});
+
+// Test
+const resultatRag = await preparationRag.invoke("Comment redémarrer le serveur d'application ?");
+
+console.log("🔍 Résultat de RunnableParallel :");
+for (const [cle, valeur] of Object.entries(resultatRag)) {
+  console.log(`  ${cle}: ${valeur}`);
+}
 </script>
 
 <script type="text/markdown">
@@ -233,6 +360,58 @@ réponse finale (string)
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// 🔧 FIL ROUGE - Brique #2 : Mini-RAG complet
+// Cet assemblage sera la BASE de l'Assistant Support Technique
+// ============================================================
+
+// 1. Le prompt RAG : on lui DONNE explicitement le contexte ET la question
+//    Notez la consigne anti-hallucination dans le prompt
+const promptRag = ChatPromptTemplate.fromTemplate(
+`Tu es l'Assistant Support Technique de l'entreprise.
+Tu dois répondre à la question de l'utilisateur en t'appuyant UNIQUEMENT sur le contexte fourni.
+
+RÈGLES IMPORTANTES :
+- Si le contexte est vide ou non pertinent, réponds : "Je n'ai pas l'information dans ma base. Veuillez ouvrir un ticket."
+- Cite TOUJOURS la référence du document (ex: SUPP-042) dans ta réponse.
+- Sois concis : maximum 3 phrases.
+
+[CONTEXTE]
+{context}
+
+[QUESTION]
+{question}
+
+[RÉPONSE]
+`
+);
+
+// 2. La chaîne complète, lisible de haut en bas :
+//    string → { context, question } → prompt formaté → LLM → string
+//    Un objet JS ne pouvant pas faire .pipe(), on part de RunnableSequence.from([...]) :
+//    l'objet en 1re position est converti automatiquement en RunnableParallel.
+const chaineRag = RunnableSequence.from([
+  {
+    context: RunnableLambda.from(fakeRetriever),
+    question: new RunnablePassthrough(),
+  },
+  promptRag,
+  llm,
+  parser,
+]);
+
+// 3. Test sur 3 cas : un cas qui matche, un qui matche partiellement, un qui ne matche PAS
+const questionsTest = [
+  "Comment redémarrer l'application ?",
+  "Quelle est la politique de mot de passe ?",
+  "Comment commander un nouveau laptop ?", // ← pas dans la KB → doit refuser
+];
+
+for (const q of questionsTest) {
+  console.log(`❓ ${q}`);
+  console.log(`💬 ${await chaineRag.invoke(q)}`);
+  console.log("-".repeat(60));
+}
 </script>
 
 <script type="text/markdown">
@@ -271,6 +450,50 @@ C'est votre porte d'entrée pour :
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// 🔧 FIL ROUGE - Brique #3 : Encadrer le RAG de logique métier
+// ============================================================
+
+// --- Fonction de PRÉ-traitement ---
+/** Nettoie une question utilisateur : trim, majuscule, ajoute un ? si manquant. */
+function normaliserQuestion(q) {
+  q = q.trim();                              // supprime espaces avant/après
+  if (!q) return "Question vide";
+  q = q[0].toUpperCase() + q.slice(1);       // majuscule sur la 1re lettre
+  if (!/[?.!]$/.test(q)) q += " ?";          // ajoute ? si pas de ponctuation finale
+  return q;
+}
+
+// --- Fonction de POST-traitement ---
+/** Ajoute une signature horodatée à la réponse du LLM. */
+function ajouterSignature(reponse) {
+  // Format "AAAA-MM-JJ HH:MM" (équivalent de strftime("%Y-%m-%d %H:%M"))
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  const horodatage = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const signature = `\n\n— Assistant Support v1.0 | Réponse générée le ${horodatage}`;
+  return reponse + signature;
+}
+
+// --- Chaîne ENRICHIE : on encadre le RAG par notre logique métier ---
+const chaineFinale = RunnableSequence.from([
+  RunnableLambda.from(normaliserQuestion),   // 1. Nettoyage de l'entrée
+  {                                          // 2. Préparation RAG (parallèle)
+    context: RunnableLambda.from(fakeRetriever),
+    question: new RunnablePassthrough(),
+  },
+  promptRag,                                 // 3. Formatage du prompt
+  llm,                                       // 4. Inférence LLM
+  parser,                                    // 5. Conversion en string
+  RunnableLambda.from(ajouterSignature),     // 6. Signature finale
+]);
+
+// Test : une entrée volontairement "sale" (pas de majuscule, pas de point d'interrogation)
+const entreeBrute = "  comment redemarrer le serveur  ";
+
+console.log(`📥 Entrée brute : '${entreeBrute}'`);
+console.log("=".repeat(60));
+console.log(await chaineFinale.invoke(entreeBrute));
 </script>
 
 <script type="text/markdown">

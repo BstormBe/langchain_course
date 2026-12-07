@@ -81,6 +81,30 @@ C'est exactement comme une chaîne de production en usine :
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Vérification de l'environnement
+// ============================================================
+// On vérifie d'abord que toutes les briques sont en place
+// avant de construire quoi que ce soit.
+
+// `env` contient les réglages de la page (bouton ⚙ Réglages),
+// l'équivalent de os.environ en Python.
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+console.log(`Ollama URL : ${OLLAMA_HOST}`);
+
+// Petit ping HTTP : on appelle l'endpoint /api/tags qui liste les modèles
+// disponibles. Si ça répond, Ollama est joignable.
+try {
+  const response = await fetch(`${OLLAMA_HOST}/api/tags`, { signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const models = (await response.json()).models.map((m) => m.name);
+  console.log("Modèles disponibles :", models);
+  if (!models.includes("gemma3:4b")) throw new Error("Le modèle gemma3:4b n'est pas téléchargé !");
+  console.log("Tout est OK — on peut continuer.");
+} catch (e) {
+  console.log(`Problème de connexion Ollama : ${e.message}`);
+  console.log("Vérifie que docker compose up a bien terminé (ou qu'Ollama tourne en local).");
+}
 </script>
 
 <script type="text/markdown">
@@ -90,6 +114,43 @@ C'est exactement comme une chaîne de production en usine :
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Première chaîne LCEL : prompt.pipe(llm).pipe(parser)
+// ============================================================
+// C'est la chaîne minimale dont vont dériver TOUS les modules suivants.
+// Mémorise bien ce pattern : prompt -> llm -> parser.
+
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+
+// 1) Le LLM — on instancie un ChatOllama qui parle au serveur Ollama.
+//    temperature: 0 : on veut des réponses déterministes pour la formation.
+//    baseUrl : l'URL d'Ollama (en Python : base_url).
+const llm = new ChatOllama({
+  model: "gemma3:4b",
+  baseUrl: OLLAMA_HOST,
+  temperature: 0,
+});
+
+// 2) Le PromptTemplate — un template "à trous" qui sera rempli au runtime.
+//    Le {topic} sera remplacé par ce qu'on passe à invoke({ topic: ... }).
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system", "Tu es un formateur IT pédagogue, réponses concises en français."],
+  ["human", "Explique en 2 phrases ce qu'est : {topic}"],
+]);
+
+// 3) Le parser — StringOutputParser extrait juste le texte du message LLM
+//    (en Python : StrOutputParser). On verra des parsers plus sophistiqués
+//    au Module 2 et au Jour 2.
+const parser = new StringOutputParser();
+
+// 4) On assemble la chaîne avec .pipe() (le `|` de Python).
+const chain = prompt.pipe(llm).pipe(parser);
+
+// 5) On exécute — invoke() renvoie une Promise : on l'attend avec await.
+const result = await chain.invoke({ topic: "le RAG (Retrieval Augmented Generation)" });
+console.log(result);
 </script>
 
 <script type="text/markdown">
@@ -112,6 +173,32 @@ C'est exactement comme une chaîne de production en usine :
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Streaming et batch : la puissance du protocole Runnable
+// ============================================================
+// Mêmes briques, deux nouveaux usages : streaming pour l'UX, batch pour la perf.
+
+// --- STREAMING : on reçoit la réponse token par token (UX type ChatGPT) ---
+// stream() renvoie un itérable asynchrone : on le parcourt avec `for await`.
+console.log("--- Streaming ---");
+for await (const chunk of await chain.stream({ topic: "le LCEL" })) {
+  stdout.write(chunk); // écrit sans retour à la ligne (équivalent de print(chunk, end=""))
+}
+console.log("\n");
+
+// --- BATCH : plusieurs questions en parallèle ---
+// Avantage : Ollama traite les requêtes en parallèle si possible,
+// et le code reste lisible (pas de boucle à la main).
+console.log("--- Batch ---");
+const questions = [
+  { topic: "un PromptTemplate" },
+  { topic: "un OutputParser" },
+  { topic: "le tool calling" },
+];
+const results = await chain.batch(questions);
+questions.forEach((q, i) => {
+  console.log(`Q : ${q.topic}\nR : ${results[i]}\n`);
+});
 </script>
 
 <script type="text/markdown">

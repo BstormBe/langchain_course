@@ -34,6 +34,88 @@
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Compter les tokens d'un appel RAG (callback)
+// ============================================================
+// Python dispose d'un UsageMetadataCallbackHandler tout fait. Il n'existe
+// pas dans LangChain.js : on écrit le nôtre en 15 lignes (voir plus bas).
+
+import { ChatOllama } from "@langchain/ollama";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { Document } from "@langchain/core/documents";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+import { RunnableSequence, RunnableLambda } from "@langchain/core/runnables";
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const llm = new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0 });
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" }, // mêmes paramètres qu'aux Modules 3 à 5
+});
+
+// En Python, on rechargeait l'index Chroma persistant créé au Module 5.
+// Dans le navigateur rien n'est persistant : on reconstruit un index en
+// mémoire à partir de la base de connaissances Markdown.
+const FICHIERS_KB = ["kb_compte.md", "kb_logiciel.md", "kb_materiel.md", "kb_reseau.md"];
+const docs = await Promise.all(
+  FICHIERS_KB.map(async (f) => new Document({
+    pageContent: await (await fetch(`../../data/support_kb/${f}`)).text(),
+    metadata: { source: f },
+  })),
+);
+const chunks = await new RecursiveCharacterTextSplitter({ chunkSize: 600, chunkOverlap: 80 }).splitDocuments(docs);
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`[INDEX] ${chunks.length} chunks indexés`);
+
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system", "Réponds uniquement à partir du contexte.\n\n{context}"],
+  ["human", "{question}"],
+]);
+
+const fmt = (docs) => docs.map((d) => d.pageContent).join("\n\n");
+
+function rag(k) {
+  const retriever = vectorstore.asRetriever({ k });
+  const question = RunnableLambda.from((x) => x.question);
+  return RunnableSequence.from([
+    { context: question.pipe(retriever).pipe(fmt), question },
+    prompt, llm, new StringOutputParser(),
+  ]);
+}
+
+// --- Notre équivalent de UsageMetadataCallbackHandler ---
+// À la fin de chaque appel LLM, handleLLMEnd reçoit un LLMResult :
+// output.generations[i][j].message est l'AIMessage, qui porte usage_metadata
+// ({ input_tokens, output_tokens, total_tokens }). On additionne par modèle.
+class UsageCounter extends BaseCallbackHandler {
+  name = "UsageCounter";
+  // Dans le navigateur, LangChain.js exécute les callbacks "en arrière-plan" par
+  // défaut : invoke() pourrait rendre la main avant que handleLLMEnd ait compté.
+  // awaitHandlers = true force l'attente (comme en Python, où c'est synchrone).
+  awaitHandlers = true;
+  usageMetadata = {}; // { "gemma3:4b": { input_tokens, output_tokens, total_tokens } }
+
+  handleLLMEnd(output) {
+    for (const gen of output.generations.flat()) {
+      const msg = gen.message;
+      const u = msg?.usage_metadata;
+      if (!u) continue;
+      const modele = msg.response_metadata?.model ?? msg.response_metadata?.model_name ?? "inconnu";
+      const acc = (this.usageMetadata[modele] ??= { input_tokens: 0, output_tokens: 0, total_tokens: 0 });
+      acc.input_tokens += u.input_tokens ?? 0;
+      acc.output_tokens += u.output_tokens ?? 0;
+      acc.total_tokens += u.total_tokens ?? 0;
+    }
+  }
+}
+
+const compteur = new UsageCounter();
+await rag(3).invoke({ question: "Le VPN ne se connecte pas" }, { callbacks: [compteur] });
+console.log(compteur.usageMetadata);
 </script>
 
 <script type="text/markdown">
@@ -43,6 +125,28 @@
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Estimer le coût mensuel selon le fournisseur
+// ============================================================
+// Prix publics en $ par MILLION de tokens (entrée, sortie).
+// ⚠️ Vérifiés le 2026-11-26 — les prix changent : revérifier avant la session.
+const PRIX = {
+  "ollama:gemma3:4b (local)": [0.0, 0.0],
+  "anthropic:claude-haiku-5-5": [0.1, 0.5],
+  "openai:gpt-6-luna": [0.1, 0.5],
+};
+
+const usage = Object.values(compteur.usageMetadata)[0];
+if (!usage) throw new Error("Aucun usage mesuré : exécute d'abord la cellule 1.");
+const [tin, tout] = [usage.input_tokens, usage.output_tokens];
+const [REQUETES_PAR_JOUR, JOURS] = [2_000, 22];
+
+console.log(`1 requête RAG ≈ ${tin} tokens entrée + ${tout} tokens sortie`);
+console.log(`Hypothèse : ${REQUETES_PAR_JOUR} requêtes/jour × ${JOURS} jours\n`);
+for (const [nom, [pIn, pOut]] of Object.entries(PRIX)) {
+  const cout = ((tin * pIn + tout * pOut) / 1e6) * REQUETES_PAR_JOUR * JOURS;
+  console.log(`${nom.padEnd(32)} ${cout.toFixed(2).padStart(8)} $ / mois`);
+}
 </script>
 
 <script type="text/markdown">
@@ -52,6 +156,15 @@
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Effet de k sur les tokens (et donc sur le coût)
+// ============================================================
+for (const k of [1, 3, 6]) {
+  const c = new UsageCounter();
+  await rag(k).invoke({ question: "Outlook plante au démarrage" }, { callbacks: [c] });
+  const u = Object.values(c.usageMetadata)[0];
+  console.log(`k=${k}  -> input_tokens=${String(u.input_tokens).padStart(5)}  output_tokens=${u.output_tokens}`);
+}
 </script>
 
 <script type="text/markdown">
@@ -65,6 +178,30 @@
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Cache LLM : la 2e question identique est instantanée
+// ============================================================
+// En Python : set_llm_cache(InMemoryCache()) active un cache GLOBAL.
+// LangChain.js n'a pas d'équivalent de set_llm_cache : le cache est une
+// option du modèle. `cache: new InMemoryCache()` (ou `cache: true`, qui
+// utilise InMemoryCache.global()) — seul ce modèle-là est mis en cache.
+import { InMemoryCache } from "@langchain/core/caches";
+
+const llmCache = new ChatOllama({
+  model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0,
+  cache: new InMemoryCache(),
+});
+const chain = prompt.pipe(llmCache).pipe(new StringOutputParser());
+const entree = {
+  context: "Le mot de passe se réinitialise sur le portail self-service.",
+  question: "Mot de passe oublié ?",
+};
+for (const essai of [1, 2]) {
+  const t0 = performance.now(); // équivalent de time.perf_counter()
+  await chain.invoke(entree);
+  console.log(`Essai ${essai} : ${((performance.now() - t0) / 1000).toFixed(2)}s`);
+}
+// Pas de set_llm_cache(None) à faire : `llm` (sans cache) n'a jamais été touché.
 </script>
 
 <script type="text/markdown">

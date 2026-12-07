@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 02 · Extracteur d'informations en JSON (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 02 — Extracteur d'informations en JSON (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex02_json_parser.html`. Version Python : `exercices/corrections/ex02_json_parser_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : imports
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { JsonOutputParser } from "@langchain/core/output_parsers";
+
+// env = les réglages de la page (bouton ⚙), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+console.log(`Ollama : ${OLLAMA_HOST} · modèle : ${OLLAMA_MODEL}`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : assembler la chaîne avec JsonOutputParser
+// ============================================================
+const llm = new ChatOllama({ model: OLLAMA_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+const parser = new JsonOutputParser();
+
+// ⚠️ Différence JS : sans schéma, getFormatInstructions() renvoie une chaîne
+// VIDE en LangChain.js (en Python : "Return a JSON object."). On écrit donc
+// nous-mêmes la consigne de format quand elle est vide.
+const formatInstructions = parser.getFormatInstructions() ||
+  "Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte autour.";
+
+// IMPORTANT : .partial() injecte format_instructions une fois pour toutes,
+// pour que la variable soit déjà remplie au moment du invoke.
+// En JS, partial() est asynchrone : await obligatoire.
+const prompt = await ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es un assistant qui extrait des informations depuis un email support. " +
+   "Réponds STRICTEMENT en JSON valide avec les clés suivantes :\n" +
+   "- nom_demandeur (str ou null)\n" +
+   "- service (str ou null)\n" +
+   "- mots_cles (list[str])\n" +
+   "- sentiment (parmi: 'calme', 'inquiet', 'frustre', 'urgent')\n\n" +
+   "{format_instructions}"],
+  ["human", "Email :\n{email}"],
+]).partial({ format_instructions: formatInstructions });
+
+const chain = prompt.pipe(llm).pipe(parser);
+console.log("Chaîne prête.");
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : test sur l'email d'exemple
+// ============================================================
+const email = `
+Bonjour,
+
+Je suis Marie Dupont, du service Comptabilité.
+
+Depuis ce matin, je n'arrive plus à ouvrir Excel — il plante systématiquement quand
+je clique sur le fichier "Bilan_Q1_2026.xlsx". J'ai redémarré mon poste, ça n'a rien
+changé. C'est vraiment problématique car je dois finaliser le reporting trimestriel
+pour vendredi !
+
+Pourriez-vous m'aider rapidement svp ?
+
+Marie
+`;
+
+const result = await chain.invoke({ email });
+// constructor.name = type(result).__name__ en Python ("Object" ici, pas "String")
+console.log(`Type retourné : ${typeof result} (${result.constructor.name})`);
+// JSON.stringify(obj, null, 2) = json.dumps(obj, indent=2) (les accents sont conservés)
+console.log(JSON.stringify(result, null, 2));
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : email anonyme -> nom_demandeur doit être null
+// ============================================================
+const emailAnonyme = `
+J'ai un problème, mon outlook plante depuis hier soir, message d'erreur 0x800CCC0E.
+`;
+const resultAnon = await chain.invoke({ email: emailAnonyme });
+console.log(JSON.stringify(resultAnon, null, 2));
+
+// Vérification (l'équivalent du assert Python) :
+// != null couvre à la fois null et une clé absente (undefined), comme .get() en Python
+if (resultAnon.nom_demandeur != null) {
+  throw new Error("nom_demandeur devrait être null");
+}
+console.log("\nOK : le parser gère bien le null.");
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- `JsonOutputParser` retourne un **objet JavaScript**, pas une `string` : on lit directement `result.sentiment`.
+- `format_instructions` est ce qui force le LLM à produire du JSON valide. **Piège JS** : sans schéma, `getFormatInstructions()` renvoie une chaîne vide en LangChain.js ; il faut écrire la consigne soi-même (ou passer à un schéma Zod, l'équivalent de Pydantic, voir Jour 2).
+- `.partial({ format_instructions: ... })` est le pattern propre pour injecter des variables fixes dans un PromptTemplate. **Piège JS** : `partial()` est asynchrone ; sans `await`, `prompt` est une `Promise` et `.pipe()` plante.
+- Une clé absente vaut `undefined`, pas `null` : comparer avec `== null` couvre les deux cas (comme `.get()` en Python).
+- Avec un petit modèle, **toujours wrapper dans un try/catch en prod** — gemma3:4b échoue de temps en temps sur du JSON complexe (ordre de grandeur, pas une mesure).
+</script>
+
+</main>
+</body>
+</html>

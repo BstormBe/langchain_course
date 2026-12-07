@@ -55,6 +55,31 @@ Pense aux embeddings comme à des **coordonnées GPS** sur une carte. Deux maiso
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Initialiser le modèle d'embeddings local
+// ============================================================
+// Premier lancement : téléchargement du modèle (~90 Mo). Le navigateur le met
+// ensuite en cache (Cache Storage) : les exécutions suivantes, même après
+// rechargement de la page, ne le retéléchargent pas.
+// (En Python, c'est le volume hf_cache du docker-compose qui joue ce rôle.)
+
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+
+// all-MiniLM-L6-v2 : compact, rapide, multilingue passable.
+// 384 dimensions par vecteur (vs 1536 pour text-embedding-3-small d'OpenAI).
+// Pas de model_kwargs={"device": "cpu"} ni normalize_embeddings ici :
+// transformers.js tourne dans le navigateur (WASM, CPU) et LangChain.js
+// normalise déjà les vecteurs par défaut (pooling "mean" + normalize: true)
+// -> cosine similarity propre.
+// dtype "fp32" : les poids complets, comme sentence-transformers en Python.
+// (Par défaut transformers.js prend une version quantifiée de ~25 Mo, plus
+//  légère mais dont les scores s'écartent un peu de ceux de Python.)
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+console.log("Modèle d'embeddings chargé.");
+console.log(`Dimension : ${(await embeddings.embedQuery("test")).length}`);
 </script>
 
 <script type="text/markdown">
@@ -62,6 +87,37 @@ Pense aux embeddings comme à des **coordonnées GPS** sur une carte. Deux maiso
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Visualiser la magie : similarité cosinus entre phrases
+// ============================================================
+// Pas de numpy en JavaScript : on écrit le produit scalaire à la main
+// (3 lignes), c'est l'occasion de voir qu'il n'y a pas de magie.
+
+const phrases = [
+  "Mon imprimante est en panne",
+  "L'imprimante ne fonctionne plus",
+  "Le scanner ne démarre pas",
+  "Je veux changer mon mot de passe",
+  "Recette de la tarte aux pommes",
+];
+
+// embedDocuments accepte un tableau, retourne un tableau de vecteurs
+const vecteurs = await embeddings.embedDocuments(phrases);
+console.log(`Shape : (${vecteurs.length}, ${vecteurs[0].length})  (n_phrases, n_dimensions)`);
+
+// Similarité cosinus = produit scalaire (car vecteurs normalisés)
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const matriceSim = vecteurs.map((a) => vecteurs.map((b) => dot(a, b)));
+
+console.log("\nMatrice de similarité (1.0 = identique) :");
+let ligne = "".padEnd(35);
+for (let i = 0; i < phrases.length; i++) ligne += `P${i + 1}`.padEnd(7);
+console.log(ligne);
+phrases.forEach((p, i) => {
+  let l = `P${i + 1} ${p.slice(0, 30).padEnd(32)}`;
+  for (let j = 0; j < phrases.length; j++) l += `${matriceSim[i][j].toFixed(2)}   `;
+  console.log(l);
+});
 </script>
 
 <script type="text/markdown">
@@ -93,6 +149,48 @@ C'est un **moteur de recherche** mais qui cherche par **sens**, pas par mots-cl�
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Créer une base vectorielle et y stocker des documents
+// ============================================================
+// OBJECTIF FIL ROUGE : on commence à indexer des extraits de documentation
+// interne pour notre assistant support.
+
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { Document } from "@langchain/core/documents";
+
+// Quelques extraits de docs internes simulés (Jour 1 Module 5,
+// on remplacera par de vrais fichiers Markdown ingérés automatiquement).
+const docsInternes = [
+  new Document({
+    pageContent: "Pour réinitialiser un mot de passe Active Directory, " +
+      "rendez-vous sur le portail self-service interne password.entreprise.local.",
+    metadata: { source: "kb_compte.md", categorie: "compte" },
+  }),
+  new Document({
+    pageContent: "En cas de panne imprimante : vérifier l'alimentation, " +
+      "le câble réseau, puis redémarrer le spooler Windows " +
+      "(services.msc -> Print Spooler -> Redémarrer).",
+    metadata: { source: "kb_materiel.md", categorie: "materiel" },
+  }),
+  new Document({
+    pageContent: "Le VPN d'entreprise utilise GlobalProtect. URL portail : " +
+      "vpn.entreprise.local. En cas d'échec : vérifier l'antivirus, " +
+      "désactiver tout VPN concurrent.",
+    metadata: { source: "kb_reseau.md", categorie: "reseau" },
+  }),
+  new Document({
+    pageContent: "Outlook bloqué au démarrage : créer un nouveau profil " +
+      "(Panneau de configuration -> Mail -> Afficher les profils -> Ajouter). " +
+      "Le profil corrompu peut être supprimé après vérification.",
+    metadata: { source: "kb_logiciel.md", categorie: "logiciel" },
+  }),
+];
+
+// Création de la base vectorielle EN MÉMOIRE.
+// (Python : Chroma.from_documents(..., collection_name=..., persist_directory=...).
+//  Pas de persist_directory ici : l'index vit dans la page.)
+const vectorstore = await MemoryVectorStore.fromDocuments(docsInternes, embeddings);
+console.log(`Index créé. ${vectorstore.memoryVectors.length} documents stockés.`);
 </script>
 
 <script type="text/markdown">
@@ -100,6 +198,22 @@ C'est un **moteur de recherche** mais qui cherche par **sens**, pas par mots-cl�
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Recherche sémantique : la magie opère
+// ============================================================
+
+// Question utilisateur — formulée DIFFÉREMMENT du document indexé.
+// Le mot-clé "imprimante" n'apparaît même pas dans cette requête.
+const question = "Mon scanner refuse de fonctionner ce matin";
+
+// k = 2 : on récupère les 2 documents les plus pertinents
+const resultats = await vectorstore.similaritySearchWithScore(question, 2);
+
+console.log(`Question : ${question}\n`);
+for (const [doc, score] of resultats) {
+  console.log(`[score=${score.toFixed(3)}] catégorie=${doc.metadata.categorie}`);
+  console.log(`  ${doc.pageContent}\n`);
+}
 </script>
 
 <script type="text/markdown">

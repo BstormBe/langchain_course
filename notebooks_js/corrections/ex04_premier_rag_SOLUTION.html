@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 04 · Ton premier RAG (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 04 — Ton premier RAG (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex04_premier_rag.html`. Version Python : `exercices/corrections/ex04_premier_rag_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+
+> **Différence avec Python** : la version Python recharge l'index Chroma persisté au Module 5 (`data/chroma_db_v2`). En JS, le `MemoryVectorStore` vit dans la page et disparaît au rechargement : l'étape 1 **reconstruit** donc le même index (mêmes fichiers, même découpage 600 / 80, même modèle d'embeddings). C'est le code fourni dans l'énoncé.
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : reconstruire l'index (créé au Module 5)
+// ============================================================
+// En Python, on recharge l'index Chroma persisté (data/chroma_db_v2).
+// Ici, le MemoryVectorStore est perdu au rechargement de la page :
+// on le reconstruit (chargement des .md, découpage, embeddings).
+
+import { Document } from "@langchain/core/documents";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+
+const DATA_DIR = "../../data"; // chemin relatif à cette page
+const KB_FILES = [
+  "support_kb/kb_compte.md",
+  "support_kb/kb_logiciel.md",
+  "support_kb/kb_materiel.md",
+  "support_kb/kb_reseau.md",
+];
+
+// 1) Chargement des Markdown (l'équivalent de DirectoryLoader)
+const docsKb = [];
+for (const f of KB_FILES) {
+  const pageContent = await (await fetch(`${DATA_DIR}/${f}`)).text();
+  docsKb.push(new Document({ pageContent, metadata: { source: `data/${f}` } }));
+}
+
+// 2) Découpage : mêmes réglages qu'au Module 5
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 600,
+  chunkOverlap: 80,
+  separators: ["\n\n", "\n", ". ", " ", ""],
+});
+const chunks = await splitter.splitDocuments(docsKb);
+
+// 3) Embeddings (même modèle qu'à l'indexation, sinon mismatch) + index en mémoire
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`Index chargé : ${vectorstore.memoryVectors.length} chunks.`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : retriever + prompt + chaîne RAG
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+
+// env = les réglages de la page (bouton ⚙), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const OLLAMA_MODEL = env.OLLAMA_MODEL ?? "gemma3:4b";
+
+const retriever = vectorstore.asRetriever({ k: 3 });
+const llm = new ChatOllama({ model: OLLAMA_MODEL, baseUrl: OLLAMA_HOST, temperature: 0 });
+
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es l'assistant support technique interne. Réponds UNIQUEMENT à partir " +
+   "du contexte ci-dessous. Si la réponse n'y figure pas, réponds clairement : " +
+   "'Je n'ai pas cette information dans la documentation interne.'\n\n" +
+   "Contexte :\n{context}"],
+  ["human", "{question}"],
+]);
+
+function formatDocs(docs) {
+  return docs
+    .map((d) => `[${d.metadata.source ?? "?"}]\n${d.pageContent}`)
+    .join("\n\n---\n\n");
+}
+
+// La chaîne LCEL prompt -> LLM -> parser (en Python : prompt | llm | StrOutputParser())
+const chaine = prompt.pipe(llm).pipe(new StringOutputParser());
+
+// La chaîne RAG : on capture aussi les docs pour pouvoir les afficher
+async function ragAvecSources(question) {
+  const t0 = performance.now();
+  const docs = await retriever.invoke(question);
+  const tRetriever = performance.now() - t0;
+  const context = formatDocs(docs);
+  const reponse = await chaine.invoke({ context, question });
+  const sources = docs.map((d) => d.metadata.source ?? "?");
+  return { reponse, sources, tRetriever };
+}
+console.log(`Chaîne RAG prête (modèle : ${OLLAMA_MODEL}, k = 3).`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : test sur les 4 questions, avec timing
+// ============================================================
+const questions = [
+  "Comment puis-je activer le MFA ?",
+  "Que faire si l'imprimante affiche des pages blanches ?",
+  "Le VPN GlobalProtect ne se connecte pas, par où commencer ?",
+  "Quel est le numéro de téléphone du PDG ?", // piège
+];
+
+for (const q of questions) {
+  console.log(`\n${"=".repeat(70)}\nQ : ${q}`);
+  const t0 = performance.now(); // l'équivalent de time.perf_counter(), en ms
+  const { reponse, sources, tRetriever } = await ragAvecSources(q);
+  const t1 = performance.now();
+  console.log(`Sources : ${JSON.stringify(sources)}`);
+  console.log(`R : ${reponse}`);
+  console.log(`[temps : ${((t1 - t0) / 1000).toFixed(1)}s dont retriever ${tRetriever.toFixed(0)} ms]`);
+}
+</script>
+
+<script type="text/markdown">
+**À observer** : la question piège doit déclencher la phrase de refus. Regarde aussi les **sources** de la question MFA : avec `all-MiniLM-L6-v2` (modèle d'embeddings entraîné surtout en anglais), le chunk MFA de `kb_compte.md` ne remonte pas dans le top 3 ; le LLM, bien tenu par le prompt, répond alors qu'il n'a pas l'information. Demande au groupe qui a failli, du retriever ou du LLM : ici, le retriever (le LLM a été honnête). En Python, le chunk MFA remonte mais la réponse porte sur la réinscription plutôt que l'activation. Pistes : un modèle d'embeddings multilingue, un `k` plus grand, ou une recherche hybride (mots-clés + sémantique).
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- En RAG, le **prompt système** doit contenir une instruction claire de **honnêteté** ("dis-le si tu ne sais pas").
+- Toujours **logger les sources** : c'est ce qui rend le RAG auditable.
+- La latence vient majoritairement du LLM (l'ordre de grandeur : plusieurs secondes, voire dizaines de secondes sur CPU), pas du retriever (quelques dizaines de millisecondes une fois le modèle d'embeddings chargé).
+- La 4e question doit déclencher un **refus honnête** — si le LLM invente, c'est qu'il faut renforcer le prompt ou changer de modèle.
+
+**Pièges propres au JS**
+- Pas de persistance : le `MemoryVectorStore` disparaît au rechargement de la page. Il faut reconstruire l'index (ou, en production, utiliser un vector store serveur).
+- `retriever.invoke()` et `chaine.invoke()` renvoient des `Promise` : sans `await`, on affiche `[object Promise]` et `docs.map` plante.
+- `performance.now()` renvoie des **millisecondes** (`time.perf_counter()` renvoie des secondes) : diviser par 1000.
+- Les sources sont un tableau : `console.log` d'un template `${sources}` les colle avec des virgules ; `JSON.stringify(sources)` donne un affichage proche du `print` Python.
+</script>
+
+</main>
+</body>
+</html>

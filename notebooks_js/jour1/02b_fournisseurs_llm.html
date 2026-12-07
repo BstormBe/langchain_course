@@ -46,6 +46,26 @@ Chaque fournisseur a sa classe (`ChatOllama`, `ChatAnthropic`, `ChatOpenAI`…),
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Le même prompt, branché sur un modèle LOCAL
+// ============================================================
+import { initChatModel } from "langchain";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+
+// `env` = réglages de la page (⚙ Réglages), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system", "Tu es l'assistant support technique. Réponds en 2 phrases maximum."],
+  ["human", "{question}"],
+]);
+
+// Le tag Ollama "gemma3:4b" contient déjà un ":" -> on précise modelProvider
+const llmLocal = await initChatModel("gemma3:4b", { modelProvider: "ollama", baseUrl: OLLAMA_HOST, temperature: 0 });
+const chain = prompt.pipe(llmLocal).pipe(new StringOutputParser());
+
+console.log(await chain.invoke({ question: "Mon VPN se déconnecte toutes les 10 minutes, que faire ?" }));
 </script>
 
 <script type="text/markdown">
@@ -55,9 +75,67 @@ Chaque fournisseur a sa classe (`ChatOllama`, `ChatAnthropic`, `ChatOpenAI`…),
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Les mêmes modèles chez les fournisseurs cloud
+// ============================================================
+// Identifiants vérifiés le 2026-11-26 (à revérifier avant chaque session) :
+//   Anthropic : claude-haiku-5-5 (rapide, économique), claude-sonnet-5-5
+//   OpenAI    : gpt-6-luna (le moins cher de la gamme GPT-6)
+// En Python, les clés viennent d'un fichier .env (load_dotenv). Ici, elles
+// viennent du panneau ⚙ Réglages de la page (objet `env`) — JAMAIS dans le code.
+
+const FOURNISSEURS = {
+  "ollama:gemma3:4b": null,                          // local, pas de clé
+  "anthropic:claude-haiku-5-5": "ANTHROPIC_API_KEY",
+  "openai:gpt-6-luna": "OPENAI_API_KEY",
+};
+
+// Options propres à chaque fournisseur. Dans un navigateur il n'y a pas de
+// variables d'environnement : on passe la clé explicitement (apiKey).
+// dangerouslyAllowBrowser autorise l'appel depuis le navigateur : ChatAnthropic
+// et ChatOpenAI l'activent déjà d'office, on l'écrit ici pour le rendre visible.
+function optionsFournisseur(fournisseur) {
+  if (fournisseur === "ollama") return { baseUrl: OLLAMA_HOST };
+  if (fournisseur === "anthropic") return { apiKey: env.ANTHROPIC_API_KEY, clientOptions: { dangerouslyAllowBrowser: true } };
+  if (fournisseur === "openai") return { apiKey: env.OPENAI_API_KEY, configuration: { dangerouslyAllowBrowser: true } };
+  return {};
+}
+
+const modeles = {};
+for (const [nom, cle] of Object.entries(FOURNISSEURS)) {
+  if (cle && !env[cle]) {
+    console.log(`⏭  ${nom.padEnd(30)} ignoré (pas de ${cle} dans ⚙ Réglages)`);
+    continue;
+  }
+  // "ollama:gemma3:4b" -> ["ollama", "gemma3:4b"] (on ne coupe qu'au 1er ":")
+  const i = nom.indexOf(":");
+  const [fournisseur, modele] = [nom.slice(0, i), nom.slice(i + 1)];
+  modeles[nom] = await initChatModel(modele, { modelProvider: fournisseur, temperature: 0, ...optionsFournisseur(fournisseur) });
+  // _getModelInstance() (interne) renvoie la vraie classe construite par initChatModel
+  const classe = (await modeles[nom]._getModelInstance()).constructor.name;
+  console.log(`✅ ${nom.padEnd(30)} -> ${classe}`);
+}
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — Comparer : même chaîne, modèles différents
+// ============================================================
+const question = { question: "Outlook plante au démarrage. Première chose à vérifier ?" };
+
+for (const [nom, llm] of Object.entries(modeles)) {
+  const t0 = performance.now();
+  try {
+    const msg = await prompt.pipe(llm).invoke(question); // AIMessage brut, pour lire les métadonnées
+    const duree = (performance.now() - t0) / 1000;
+    const usage = msg.usage_metadata ?? {};
+    console.log(`--- ${nom}  (${duree.toFixed(1)}s, tokens in=${usage.input_tokens} out=${usage.output_tokens})`);
+    console.log(msg.text.trim(), "\n");
+  } catch (e) {
+    // Clé invalide, quota, réseau… : on affiche l'erreur et on passe au suivant
+    console.log(`--- ${nom}  ERREUR : ${e.message}\n`);
+  }
+}
 </script>
 
 <script type="text/markdown">
@@ -81,6 +159,17 @@ Chaque fournisseur a sa classe (`ChatOllama`, `ChatAnthropic`, `ChatOpenAI`…),
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Le modèle vient de la configuration, pas du code
+// ============================================================
+// Côté serveur Node.js on lirait process.env.LLM_MODEL. Le panneau ⚙ Réglages
+// n'a pas de champ LLM_MODEL : la valeur par défaut ci-dessous s'applique.
+const LLM_MODEL = env.LLM_MODEL ?? "ollama:gemma3:4b";
+const sep = LLM_MODEL.indexOf(":");
+const [fournisseur, modele] = [LLM_MODEL.slice(0, sep), LLM_MODEL.slice(sep + 1)];
+const llm = await initChatModel(modele, { modelProvider: fournisseur, temperature: 0, ...optionsFournisseur(fournisseur) });
+console.log(`Modèle utilisé : ${LLM_MODEL}`);
+console.log(await prompt.pipe(llm).pipe(new StringOutputParser()).invoke({ question: "Comment réinitialiser mon mot de passe ?" }));
 </script>
 
 <script type="text/markdown">

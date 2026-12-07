@@ -54,6 +54,60 @@ Sans RAG, le LLM est comme **un consultant qui répond à une question sans rega
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Reconstruire ce qu'on a construit aux modules précédents
+// ============================================================
+// En Python, on RECHARGE l'index Chroma persistant créé au Module 3.
+// Ici, chaque page est autonome et le MemoryVectorStore vit en mémoire
+// (le client JS de Chroma exigerait un serveur Chroma) : on ré-indexe
+// donc les 4 mêmes extraits qu'au Module 3. Ça prend une seconde.
+
+import { ChatOllama } from "@langchain/ollama";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { Document } from "@langchain/core/documents";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+
+// LLM
+const llm = new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0 });
+
+// Embeddings (mêmes paramètres qu'au Module 3 — IMPORTANT, sinon mismatch)
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+
+// Les 4 extraits de doc interne du Module 3
+const docsInternes = [
+  new Document({
+    pageContent: "Pour réinitialiser un mot de passe Active Directory, " +
+      "rendez-vous sur le portail self-service interne password.entreprise.local.",
+    metadata: { source: "kb_compte.md", categorie: "compte" },
+  }),
+  new Document({
+    pageContent: "En cas de panne imprimante : vérifier l'alimentation, " +
+      "le câble réseau, puis redémarrer le spooler Windows " +
+      "(services.msc -> Print Spooler -> Redémarrer).",
+    metadata: { source: "kb_materiel.md", categorie: "materiel" },
+  }),
+  new Document({
+    pageContent: "Le VPN d'entreprise utilise GlobalProtect. URL portail : " +
+      "vpn.entreprise.local. En cas d'échec : vérifier l'antivirus, " +
+      "désactiver tout VPN concurrent.",
+    metadata: { source: "kb_reseau.md", categorie: "reseau" },
+  }),
+  new Document({
+    pageContent: "Outlook bloqué au démarrage : créer un nouveau profil " +
+      "(Panneau de configuration -> Mail -> Afficher les profils -> Ajouter). " +
+      "Le profil corrompu peut être supprimé après vérification.",
+    metadata: { source: "kb_logiciel.md", categorie: "logiciel" },
+  }),
+];
+
+// Vectorstore — reconstruit en mémoire (équivalent du rechargement Chroma)
+const vectorstore = await MemoryVectorStore.fromDocuments(docsInternes, embeddings);
+console.log(`Index reconstruit : ${vectorstore.memoryVectors.length} documents.`);
 </script>
 
 <script type="text/markdown">
@@ -67,6 +121,22 @@ Un **Retriever** est l'abstraction LangChain qui prend une question et rend une 
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Du vectorstore au retriever
+// ============================================================
+
+const retriever = vectorstore.asRetriever({
+  searchType: "similarity",
+  k: 2, // 2 docs pertinents par question
+});
+
+// Test : on regarde DIRECTEMENT ce que sort le retriever
+// Cette étape est ESSENTIELLE en debug — toujours vérifier que les docs
+// remontés sont pertinents AVANT de soupçonner le LLM.
+const docsRecuperes = await retriever.invoke("Comment relancer Outlook après un crash ?");
+for (const d of docsRecuperes) {
+  console.log(`[${d.metadata.source}] ${d.pageContent}\n`);
+}
 </script>
 
 <script type="text/markdown">
@@ -74,6 +144,53 @@ Un **Retriever** est l'abstraction LangChain qui prend une question et rend une 
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — La chaîne RAG complète, en LCEL pur
+// ============================================================
+// C'est LE pattern à mémoriser. On le répétera tout le reste de la formation.
+
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+import { RunnableSequence, RunnableLambda } from "@langchain/core/runnables";
+
+// Prompt RAG : système + contexte injecté + question
+// Note les {context} et {question} : 2 variables remplies à l'invocation.
+const prompt = ChatPromptTemplate.fromMessages([
+  ["system",
+    "Tu es l'assistant support technique interne. Réponds UNIQUEMENT en t'appuyant " +
+    "sur le contexte ci-dessous. Si la réponse n'est pas dans le contexte, dis-le " +
+    "honnêtement plutôt que d'inventer.\n\n" +
+    "=== CONTEXTE ===\n{context}\n=== FIN CONTEXTE ==="],
+  ["human", "Question : {question}"],
+]);
+
+/** Concatène les pageContent des Documents en un seul bloc texte. */
+function formatDocs(docs) {
+  return docs.map((d) => `[${d.metadata.source ?? "?"}]\n${d.pageContent}`).join("\n\n---\n\n");
+}
+
+// La chaîne RAG en LCEL :
+// 1) On reçoit un objet { question: "..." }
+// 2) "context" = retriever.invoke(question) -> formaté
+// 3) "question" = passe-plat
+// 4) Le tout est envoyé au prompt, puis au LLM, puis au parser.
+// En Python, le dict {...} placé dans un `|` devient un RunnableParallel ;
+// en JS, on obtient la même chose en mettant l'objet dans RunnableSequence.from([...]).
+// Les fonctions fléchées sont converties automatiquement en RunnableLambda.
+const ragChain = RunnableSequence.from([
+  {
+    context: RunnableLambda.from((x) => x.question).pipe(retriever).pipe(formatDocs),
+    question: (x) => x.question,
+  },
+  prompt,
+  llm,
+  new StringOutputParser(),
+]);
+
+const reponse = await ragChain.invoke({
+  question: "J'ai un message 'profil corrompu' sur Outlook, que faire ?",
+});
+console.log(reponse);
 </script>
 
 <script type="text/markdown">
@@ -83,6 +200,16 @@ Un **Retriever** est l'abstraction LangChain qui prend une question et rend une 
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 4 — Tester la robustesse : question hors-périmètre
+// ============================================================
+// Que se passe-t-il quand le RAG ne trouve PAS la réponse dans la KB ?
+// Réponse attendue : le LLM dit qu'il ne sait pas (grâce au prompt qui l'instruit).
+
+const reponseHorsPerimetre = await ragChain.invoke({
+  question: "Comment configurer une imprimante 3D Prusa MK4 ?",
+});
+console.log(reponseHorsPerimetre);
 </script>
 
 <script type="text/markdown">

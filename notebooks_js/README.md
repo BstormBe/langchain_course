@@ -55,7 +55,7 @@ notebooks_js/
 ├── index.html          sommaire
 ├── jour1/, jour2/      un .html par notebook
 ├── exercices/          énoncés des exercices en JS (ex01 à ex10)
-├── _solutions/         corrigés JS — version formateur uniquement, jamais copiés côté participant
+├── corrections/       corrigés JS des exercices (ex01 à ex10)
 ├── runtime/            moteur des notebooks (notebook.js, transform.js, notebook.css)
 └── vendor/             LangChain.js empaqueté pour le navigateur (généré, ne pas modifier)
 ```

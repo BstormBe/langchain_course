@@ -67,6 +67,16 @@ Côté Python, Streamlit ne tourne **pas dans un notebook** : il faut un fichier
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Aperçu du code de l'app (version Python)
+// ============================================================
+// On lit le fichier examples/demo_streamlit_app.py : c'est l'app Python que
+// cette page reproduit en JavaScript. fetch() remplace open(...).read().
+
+const rep = await fetch("../../examples/demo_streamlit_app.py");
+if (!rep.ok) throw new Error(`Fichier introuvable (HTTP ${rep.status}) : la page doit être servie depuis FormateurWorkspace/`);
+const contenu = await rep.text();
+console.log(contenu);
 </script>
 
 <script type="text/markdown">
@@ -87,6 +97,97 @@ Puis ouvre **http://localhost:8501** dans ton navigateur.
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Construire et tester le backend AVANT l'interface
+// ============================================================
+// Bonne pratique : valider que la chaîne LangChain fonctionne en isolation
+// AVANT de la brancher sur l'UI. Sinon tu débugges l'UI + LangChain
+// en même temps, c'est l'enfer.
+// En Python, on importait build_rag_chain depuis demo_streamlit_app.py ;
+// ici on réécrit les mêmes fonctions dans la page.
+
+import { ChatOllama } from "@langchain/ollama";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { Document } from "@langchain/core/documents";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+import { RunnableSequence, RunnablePassthrough } from "@langchain/core/runnables";
+import { z } from "zod";
+
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+
+// --- Schéma zod du ticket (cf. Module 8) ---
+const Ticket = z.object({
+  titre: z.string().max(80),
+  categorie: z.enum(["materiel", "logiciel", "reseau", "compte"]),
+  priorite: z.enum(["P1", "P2", "P3", "P4"]),
+  impact_utilisateurs: z.number().int().min(1),
+  actions_essayees: z.array(z.string()).default([]),
+});
+
+// --- Setup lourd : fait UNE fois (l'équivalent de @st.cache_resource) ---
+// 1ère exécution : téléchargement du modèle d'embeddings (~90 Mo en fp32), puis cache navigateur.
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" }, // mêmes paramètres qu'aux Modules 3 à 5
+});
+
+const FICHIERS_KB = ["kb_compte.md", "kb_logiciel.md", "kb_materiel.md", "kb_reseau.md"];
+const docs = await Promise.all(
+  FICHIERS_KB.map(async (f) => new Document({
+    pageContent: await (await fetch(`../../data/support_kb/${f}`)).text(),
+    metadata: { source: f },
+  })),
+);
+const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 600, chunkOverlap: 80 });
+const chunks = await splitter.splitDocuments(docs);
+const vectorstore = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+console.log(`[INDEX] ${docs.length} docs chargés, ${chunks.length} chunks indexés`);
+
+function getLlm(temperature = 0) {
+  // Pas mis en cache car la température change avec le curseur.
+  return new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature });
+}
+
+const fmt = (docs) =>
+  docs.map((d) => `[${d.metadata.source ?? "?"}] ${d.pageContent}`).join("\n\n");
+
+/** Construit la chaîne RAG (entrée : la question, sortie : le texte de la réponse). */
+function buildRagChain(k = 3, temperature = 0) {
+  const retriever = vectorstore.asRetriever({ k });
+  const prompt = ChatPromptTemplate.fromMessages([
+    ["system",
+     "Tu es l'assistant support technique. Réponds en français, en t'appuyant " +
+     "uniquement sur le contexte fourni. Si la réponse n'y est pas, dis-le " +
+     "honnêtement plutôt que d'inventer.\n\nContexte :\n{context}"],
+    ["human", "{question}"],
+  ]);
+  // L'objet { context, question } est l'équivalent du dict Python en tête de chaîne
+  // (un RunnableMap : les deux branches reçoivent la question).
+  return RunnableSequence.from([
+    { context: retriever.pipe(fmt), question: new RunnablePassthrough() },
+    prompt,
+    getLlm(temperature),
+    new StringOutputParser(),
+  ]);
+}
+
+/** Transforme une description libre en ticket validé par zod. */
+async function descriptionToTicket(description) {
+  const structured = getLlm(0).withStructuredOutput(Ticket);
+  const prompt = ChatPromptTemplate.fromMessages([
+    ["system", "Tu es l'analyste support. Transforme la description en ticket structuré."],
+    ["human", "{description}"],
+  ]);
+  return prompt.pipe(structured).invoke({ description });
+}
+
+// --- Le test du backend ---
+const chain = buildRagChain();
+const reponse = await chain.invoke("Comment réinitialiser mon mot de passe ?");
+console.log(reponse);
 </script>
 
 <script type="text/markdown">
@@ -110,6 +211,128 @@ La cellule **se termine tout de suite** : elle ne fait que poser l'interface. En
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — L'interface : chat RAG + génération de ticket
+// ============================================================
+// Petite fonction utilitaire pour créer un élément HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// --- "session_state" : l'historique et la dernière demande ---
+const messages = []; // { role: "user" | "assistant", content, sources? }
+let lastUserQuery = "";
+
+// --- Réglages (la sidebar Streamlit) ---
+const kInput = el("input", { type: "range", min: 1, max: 6, step: 1, value: 3 });
+const tInput = el("input", { type: "range", min: 0, max: 1, step: 0.1, value: 0 });
+const kLabel = el("span", { textContent: "3" });
+const tLabel = el("span", { textContent: "0.0" });
+kInput.oninput = () => (kLabel.textContent = kInput.value);
+tInput.oninput = () => (tLabel.textContent = Number(tInput.value).toFixed(1));
+const reglages = el("div", { style: "display:flex;flex-wrap:wrap;gap:16px;margin-bottom:10px;font-size:14px" },
+  el("label", {}, "Docs récupérés (k) : ", kInput, " ", kLabel),
+  el("label", {}, "Température : ", tInput, " ", tLabel),
+);
+
+// --- Colonne chat ---
+const msgs = el("div", { className: "msgs" });
+const input = el("input", { placeholder: "Pose ta question support…" });
+input.setAttribute("aria-label", "Question");
+const envoyer = el("button", { type: "submit", textContent: "Envoyer" });
+const form = el("form", {}, input, envoyer);
+
+function ajouterMessage(role, text) {
+  const div = el("div", { className: `msg ${role === "user" ? "user" : "bot"}`, textContent: text });
+  msgs.append(div);
+  msgs.scrollTop = msgs.scrollHeight;
+  return div;
+}
+
+form.onsubmit = async (ev) => {
+  ev.preventDefault();
+  const question = input.value.trim();
+  if (!question) return;
+  input.value = "";
+  envoyer.disabled = true;
+
+  lastUserQuery = question;
+  majTicket();
+  messages.push({ role: "user", content: question });
+  ajouterMessage("user", question);
+
+  const bulle = ajouterMessage("assistant", "▌");
+  try {
+    const k = Number(kInput.value);
+    // Les sources : on interroge le même retriever pour pouvoir les afficher.
+    const sources = await vectorstore.asRetriever({ k }).invoke(question);
+    const chain = buildRagChain(k, Number(tInput.value));
+
+    // Streaming token par token (le placeholder.markdown(full + "▌") de Streamlit)
+    let full = "";
+    for await (const chunk of await chain.stream(question)) {
+      full += chunk;
+      bulle.textContent = full + "▌";
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+    bulle.textContent = full;
+    const noms = [...new Set(sources.map((d) => d.metadata.source))];
+    bulle.append(el("span", { className: "src", textContent: `Sources : ${noms.join(", ")}` }));
+    messages.push({ role: "assistant", content: full, sources: noms });
+  } catch (e) {
+    bulle.textContent = `Erreur : ${e.message}`;
+  } finally {
+    envoyer.disabled = false;
+    input.focus();
+  }
+};
+
+const colChat = el("div", { className: "chat-ui", style: "flex:2 1 320px;min-width:0" },
+  el("strong", { textContent: "Conversation" }), msgs, form);
+
+// --- Colonne ticket ---
+const ticketZone = el("div");
+function majTicket() {
+  ticketZone.replaceChildren();
+  if (!lastUserQuery) {
+    ticketZone.append(el("p", { textContent: "Pose d'abord une question dans le chat." }));
+    return;
+  }
+  const out = el("pre", { style: "white-space:pre-wrap;font-size:12px" });
+  const bouton = el("button", { type: "button", textContent: "Transformer en ticket structuré", style: "width:100%" });
+  bouton.onclick = async () => {
+    bouton.disabled = true;
+    out.textContent = "Génération du ticket…";
+    try {
+      const ticket = await descriptionToTicket(lastUserQuery);
+      out.textContent = "Ticket généré :\n" + JSON.stringify(ticket, null, 2);
+    } catch (e) {
+      out.textContent = `Erreur de génération : ${e.message}`;
+    } finally {
+      bouton.disabled = false;
+    }
+  };
+  ticketZone.append(
+    el("p", {}, el("strong", { textContent: "Dernière demande : " }), lastUserQuery),
+    bouton, out,
+  );
+}
+majTicket();
+const colTicket = el("div", { className: "chat-ui", style: "flex:1 1 220px;min-width:0" },
+  el("strong", { textContent: "Génération de ticket" }), ticketZone);
+
+// --- Mise en page : réglages en haut, chat à gauche, ticket à droite ---
+const app = el("div", {},
+  el("h3", { textContent: "Assistant Support Technique — 100% Local", style: "margin:0 0 4px" }),
+  el("p", { textContent: "Ollama (gemma3:4b) + LangChain.js + MemoryVectorStore — aucune donnée ne sort du poste.",
+            style: "margin:0 0 10px;font-size:13px;opacity:.75" }),
+  reglages,
+  el("div", { style: "display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start" }, colChat, colTicket),
+);
+display(app);
+console.log("Interface prête : pose une question dans le champ ci-dessus.");
 </script>
 
 <script type="text/markdown">

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Solution 05 · Pipeline d'ingestion robuste (JS)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="../runtime/notebook.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="../vendor/importmap.js"></script>
+<script type="module" src="../runtime/notebook.js"></script>
+</head>
+<body>
+<main id="notebook">
+
+<script type="text/markdown">
+# Solution 05 — Pipeline d'ingestion robuste avec IDs stables (JavaScript)
+
+> Solution de l'exercice `notebooks_js/exercices/ex05_ingestion_robuste.html`. Version Python : `exercices/corrections/ex05_ingestion_robuste_SOLUTION.ipynb`. Corrigé commenté : `exercices/corrections/CORRIGES_COMMENTES.md`.
+
+> **Différence avec Python** : le `MemoryVectorStore` **conserve** l'`id` des `Document` qu'on lui donne, mais il ne contrôle rien : `addDocuments` / `addVectors` font un simple ajout en fin de tableau, sans erreur ni upsert. Réinsérer un ID existant crée donc un **doublon silencieux**. La déduplication est écrite dans `ingest` : on lit les IDs déjà présents (`vectorstore.memoryVectors`), et on n'insère que les autres — exactement le filtrage que fait la correction Python avec `vs._collection.get(ids=...)`. Autres écarts : pas de persistance disque (l'« index persistant » est un `MemoryVectorStore` qui vit dans la page, perdu au rechargement), et l'ID est un **SHA-256** au lieu d'un MD5 (`crypto.subtle` n'offre pas MD5).
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 1 : la fonction d'ingestion
+// ============================================================
+import { Document } from "@langchain/core/documents";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { HuggingFaceTransformersEmbeddings } from "@langchain/community/embeddings/huggingface_transformers";
+import { MemoryVectorStore } from "@langchain/classic/vectorstores/memory";
+import { WebPDFLoader } from "@langchain/community/document_loaders/web/pdf";
+
+// Le navigateur ne peut pas lister un dossier (pas de DirectoryLoader ni de
+// rglob) : on déclare la liste des fichiers déposés dans data/support_kb/.
+const DATA_DIR = "../../data"; // chemin relatif à cette page (notebooks_js/corrections/)
+const KB_FILES = [
+  "support_kb/kb_compte.md",
+  "support_kb/kb_logiciel.md",
+  "support_kb/kb_materiel.md",
+  "support_kb/kb_reseau.md",
+];
+// Aucun PDF dans la base de la formation : ajoute ici ses chemins si tu en déposes un.
+const PDF_FILES = [];
+
+// Embeddings : même modèle qu'en Python (all-MiniLM-L6-v2), via transformers.js
+const embeddings = new HuggingFaceTransformersEmbeddings({
+  model: "Xenova/all-MiniLM-L6-v2",
+  pretrainedOptions: { dtype: "fp32" },
+});
+
+/** Hash du contenu → ID stable. Idempotent par construction.
+ *  Python utilise MD5 (hashlib) ; crypto.subtle n'offre que SHA-x : on prend SHA-256. */
+async function stableId(content) {
+  const bytes = new TextEncoder().encode(content);
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Charge les Markdown : fetch + Document, le rôle de UnstructuredMarkdownLoader. */
+async function loadMarkdown(dataDir, files) {
+  const docs = [];
+  for (const f of files) {
+    const resp = await fetch(`${dataDir}/${f}`);
+    if (!resp.ok) throw new Error(`${f} introuvable (HTTP ${resp.status})`);
+    docs.push(new Document({ pageContent: await resp.text(), metadata: { source: `data/${f}` } }));
+  }
+  return docs;
+}
+
+/** Charge les PDF : WebPDFLoader (pdf.js), l'équivalent de PyPDFLoader. Un Document par page. */
+async function loadPdfs(dataDir, files) {
+  const docs = [];
+  for (const f of files) {
+    const blob = await (await fetch(`${dataDir}/${f}`)).blob();
+    const loader = new WebPDFLoader(blob, {
+      pdfjs: async () => {
+        const p = await import("pdfjs-dist");
+        p.GlobalWorkerOptions.workerSrc =
+          "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+        return p;
+      },
+    });
+    const pages = await loader.load();
+    pages.forEach((d) => { d.metadata.source = `data/${f}`; });
+    docs.push(...pages);
+  }
+  return docs;
+}
+
+/** Pipeline complet : load -> split -> embed -> insert avec IDs stables.
+ *
+ *  Garantie d'idempotence :
+ *  - Chaque chunk reçoit un ID = SHA-256(contenu).
+ *  - Avant l'insert, on lit les IDs déjà présents dans le store.
+ *  - On n'insère QUE les chunks dont l'ID est absent → zéro doublon.
+ *
+ *  `vectorstore` joue le rôle de persist_dir : c'est l'index qu'on retrouve
+ *  d'une exécution à l'autre (tant que la page n'est pas rechargée).
+ */
+async function ingest(dataDir, vectorstore) {
+  // 1) Loaders
+  const docsMd = await loadMarkdown(dataDir, KB_FILES);
+  const docsPdf = await loadPdfs(dataDir, PDF_FILES);
+  const docs = [...docsMd, ...docsPdf];
+  console.log(`  Loaded : ${docsMd.length} MD + ${docsPdf.length} PDF = ${docs.length} docs`);
+
+  // 2) Splitter
+  const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 800, chunkOverlap: 100 });
+  const chunks = await splitter.splitDocuments(docs);
+  console.log(`  Split  : ${chunks.length} chunks`);
+
+  // 3) Calcul des IDs stables (hash du contenu textuel)
+  const newIds = await Promise.all(chunks.map((c) => stableId(c.pageContent)));
+
+  // 4) ⚠️  CORRECTION CLEF : MemoryVectorStore.addDocuments() ajoute en fin de
+  //    tableau sans regarder les IDs → doublons silencieux.
+  //    → On récupère les IDs déjà indexés et on ne transmet QUE les nouveaux.
+  //    (Le Set est complété au fil de la boucle : deux chunks identiques dans
+  //     le même lot ne sont insérés qu'une fois.)
+  const existing = new Set(vectorstore.memoryVectors.map((v) => v.id));
+  const nbDejaPresents = newIds.filter((id) => existing.has(id)).length;
+  const toAdd = [];
+  chunks.forEach((c, i) => {
+    if (existing.has(newIds[i])) return;
+    existing.add(newIds[i]);
+    toAdd.push(new Document({ pageContent: c.pageContent, metadata: c.metadata, id: newIds[i] }));
+  });
+
+  console.log(`  Filtre : ${nbDejaPresents} déjà présents / ${toAdd.length} à insérer`);
+
+  // 5) Embeddings + insertion (l'ID voyage dans Document.id)
+  if (toAdd.length) {
+    await vectorstore.addDocuments(toAdd);
+  }
+
+  console.log(`  Index  : ${vectorstore.memoryVectors.length} chunks au total dans le store`);
+  return vectorstore;
+}
+
+console.log("Fonction ingest() prête.");
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 2 : 1ère exécution (création)
+// ============================================================
+// Remise à zéro : on repart d'un index vide (l'équivalent du
+// shutil.rmtree("chroma_db_exo5") de Python) pour que la 1re exécution
+// insère vraiment tous les chunks.
+const indexExo5 = new MemoryVectorStore(embeddings);
+
+console.log(">>> 1re exécution :");
+const vs1 = await ingest(DATA_DIR, indexExo5);
+const nApres1 = vs1.memoryVectors.length;
+console.log(`\nTotal après 1re exécution : ${nApres1}`);
+
+// Vérification des métadonnées : source + lignes d'origine ajoutées par le splitter
+const v0 = vs1.memoryVectors[0];
+console.log(`\nExemple : id=${v0.id.slice(0, 12)}…  source=${v0.metadata.source}  lignes=${v0.metadata.loc.lines.from}-${v0.metadata.loc.lines.to}`);
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Étape 3 : 2e exécution (devrait être idempotente)
+// ============================================================
+console.log("\n>>> 2e exécution sur les MÊMES données :");
+const vs2 = await ingest(DATA_DIR, indexExo5);
+const nApres2 = vs2.memoryVectors.length;
+console.log(`\nTotal après 2e exécution : ${nApres2}`);
+
+// Vérification
+if (nApres1 !== nApres2) {
+  throw new Error("ÉCHEC : les IDs ne sont pas stables, il y a des doublons.");
+}
+console.log("\nOK : ingestion idempotente — pas de doublon.");
+</script>
+
+<script type="text/x-cell">
+// ============================================================
+// Bonus : comparer chunk_size 300 vs 1500
+// ============================================================
+async function testChunkSize(size) {
+  const splitter = new RecursiveCharacterTextSplitter({
+    chunkSize: size,
+    chunkOverlap: Math.floor(size / 8), // size // 8 en Python
+  });
+  const docs = await loadMarkdown(DATA_DIR, KB_FILES);
+  const chunks = await splitter.splitDocuments(docs);
+  // Un store neuf par taille (l'équivalent d'une collection test_chunk_{size})
+  const vs = await MemoryVectorStore.fromDocuments(chunks, embeddings);
+  return [vs, chunks.length];
+}
+
+console.log("\n=== Comparaison chunk_size ===");
+for (const size of [300, 1500]) {
+  const [vs, n] = await testChunkSize(size);
+  const docs = await vs.similaritySearch("VPN GlobalProtect échec", 2);
+  console.log(`\n--- chunk_size=${size} (${n} chunks) ---`);
+  docs.forEach((d, i) => {
+    const extrait = d.pageContent.slice(0, 120).replaceAll("\n", " ");
+    console.log(`  [${i + 1}] ${d.pageContent.length} chars : ${extrait}...`);
+  });
+}
+</script>
+
+<script type="text/markdown">
+## Ce qu'il fallait retenir
+- **IDs stables = idempotence**. C'est THE pattern d'ingestion en prod (sinon tu doubles à chaque cron).
+- En JS, `MemoryVectorStore.addDocuments()` garde l'`id` des `Document` mais **ne vérifie rien** : réinsérer un ID existant crée un doublon, sans erreur ni avertissement (Chroma, lui, lève une erreur ou un avertissement selon la version). D'où le filtrage des IDs déjà présents. Pour un vrai upsert : retirer les vecteurs qui portent ces IDs puis réinsérer (c'est ce que fait la fonction `upsert` du module 5) ; avec Chroma, `vectorstore._collection.upsert(...)` en Python.
+- Piège propre au JS : l'ID se passe **dans le `Document`** (`new Document({ ..., id })`). Le calcul du hash est **asynchrone** (`crypto.subtle.digest`) : sans `await Promise.all(...)`, on obtient des `Promise` au lieu des IDs, toutes différentes… et le filtre ne filtre plus rien.
+- Les IDs stables n'enlèvent pas les chunks **disparus** : si un fichier est modifié, les anciens chunks restent dans l'index tant qu'on ne supprime pas leurs IDs.
+- Le **chunk_size** est un compromis : trop petit = vecteurs sans contexte ; trop gros = noyade au moment de l'injection dans le prompt.
+- Dans la vraie vie, tu compléterais avec un suivi des **fichiers source** (date de modification ou hash) pour ne ré-ingérer que ce qui a changé — et avec un store persistant (Chroma, pgvector…) : le `MemoryVectorStore` repart de zéro à chaque rechargement de la page.
+</script>
+
+</main>
+</body>
+</html>

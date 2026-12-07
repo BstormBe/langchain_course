@@ -53,6 +53,67 @@ C'est comme former un nouveau collègue : avant de lui demander de traiter ses p
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 1 — Few-shot avec FewShotChatMessagePromptTemplate
+// ============================================================
+import { ChatOllama } from "@langchain/ollama";
+import {
+  ChatPromptTemplate,
+  FewShotChatMessagePromptTemplate,
+} from "@langchain/core/prompts";
+import { JsonOutputParser } from "@langchain/core/output_parsers";
+
+// `env` = réglages de la page (⚙ Réglages), l'équivalent de os.environ
+const OLLAMA_HOST = env.OLLAMA_HOST ?? "http://localhost:11434";
+const llm = new ChatOllama({ model: "gemma3:4b", baseUrl: OLLAMA_HOST, temperature: 0 });
+
+// 1) Les exemples — diversifiés intentionnellement.
+//    (Le JSON est ici une VALEUR de variable, pas du texte de template :
+//     inutile de doubler les accolades.)
+const exemples = [
+  {
+    question: "Mon imprimante ne s'allume plus depuis ce matin",
+    reponse: '{"categorie": "materiel", "urgence": "moyenne", "resume": "Imprimante hors tension"}',
+  },
+  {
+    question: "URGENT — tout l'étage est coupé du serveur de fichiers",
+    reponse: '{"categorie": "reseau", "urgence": "critique", "resume": "Coupure réseau étage entier"}',
+  },
+  {
+    question: "J'aimerais changer mon mot de passe Active Directory",
+    reponse: '{"categorie": "compte", "urgence": "basse", "resume": "Demande changement MDP AD"}',
+  },
+  {
+    question: "Excel plante quand j'ouvre mon fichier de comptabilité",
+    reponse: '{"categorie": "logiciel", "urgence": "moyenne", "resume": "Excel crash sur fichier compta"}',
+  },
+];
+
+// 2) Le template d'UN exemple : (human "...") (ai "{json}")
+const templateExemple = ChatPromptTemplate.fromMessages([
+  ["human", "{question}"],
+  ["ai", "{reponse}"],
+]);
+
+// 3) Le few-shot = série d'exemples en messages (human/ai alternés)
+//    En JS, inputVariables est attendu : [] car les exemples sont figés.
+const fewShot = new FewShotChatMessagePromptTemplate({
+  examplePrompt: templateExemple,
+  examples: exemples,
+  inputVariables: [],
+});
+
+// 4) Le prompt final : system + few-shot + question utilisateur
+const promptFinal = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es un trieur de tickets support. Réponds STRICTEMENT en JSON valide " +
+   "avec les clés categorie, urgence, resume."],
+  fewShot,
+  ["human", "{question}"],
+]);
+
+// Démonstration : on affiche le prompt complet pour bien comprendre
+console.log(await promptFinal.format({ question: "Le VPN refuse les connexions externes" }));
 </script>
 
 <script type="text/markdown">
@@ -62,6 +123,36 @@ C'est comme former un nouveau collègue : avant de lui demander de traiter ses p
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 2 — Comparaison : avec vs sans few-shot
+// ============================================================
+const parser = new JsonOutputParser();
+
+// Version SANS few-shot (zero-shot)
+const promptZero = ChatPromptTemplate.fromMessages([
+  ["system", "Classe ce ticket en JSON avec categorie, urgence, resume."],
+  ["human", "{question}"],
+]);
+const chainZero = promptZero.pipe(llm).pipe(parser);
+
+// Version AVEC few-shot
+const chainFew = promptFinal.pipe(llm).pipe(parser);
+
+const questionTest = "Mon antivirus bloque l'installation d'un logiciel métier validé par la DSI";
+
+console.log("=== ZERO-SHOT ===");
+try {
+  console.log(await chainZero.invoke({ question: questionTest }));
+} catch (e) {
+  console.log(`ERREUR parsing : ${e.message}`);
+}
+
+console.log("\n=== FEW-SHOT ===");
+try {
+  console.log(await chainFew.invoke({ question: questionTest }));
+} catch (e) {
+  console.log(`ERREUR parsing : ${e.message}`);
+}
 </script>
 
 <script type="text/markdown">
@@ -88,6 +179,31 @@ Tu as deux candidats à un examen. L'un répond directement, l'autre écrit son 
 </script>
 
 <script type="text/x-cell">
+// ============================================================
+// CELLULE 3 — CoT pour décider de la priorité d'un ticket
+// ============================================================
+// OBJECTIF : Au-delà du JSON, demander au modèle de JUSTIFIER sa décision
+// de priorité (utile pour les escalades support).
+
+const promptCot = ChatPromptTemplate.fromMessages([
+  ["system",
+   "Tu es un L2 support qui priorise les tickets. Pour chaque ticket :\n" +
+   "1. Identifie le NOMBRE D'UTILISATEURS impactés.\n" +
+   "2. Identifie l'IMPACT BUSINESS (perte de productivité, sécurité, conformité).\n" +
+   "3. Déduis la PRIORITÉ (P1=critique, P2=haute, P3=moyenne, P4=basse).\n" +
+   "Pense étape par étape, puis donne ta conclusion finale."],
+  ["human", "{ticket}"],
+]);
+
+const chainCot = promptCot.pipe(llm); // pas de parser : on veut voir le raisonnement
+
+const ticketComplexe =
+  "Bonjour, depuis 30 minutes je ne peux plus envoyer de mails depuis Outlook. " +
+  "Trois autres collègues du même service comptabilité ont le même souci. " +
+  "On doit envoyer les factures clients aujourd'hui (clôture mensuelle).";
+
+const reponse = await chainCot.invoke({ ticket: ticketComplexe });
+console.log(reponse.content);
 </script>
 
 <script type="text/markdown">
